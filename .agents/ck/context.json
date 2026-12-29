@@ -1,8 +1,8 @@
 {
   "schema_version": "1.2.0",
-  "saved_at": "2026-12-29T10:54:26.822222Z",
+  "saved_at": "2026-12-29T14:00:41.720617Z",
   "project": "WMS-core-system",
-  "active_objective": "Phase 6 Mobile Barcode/QR Scanner, Thai PDF Labels & Cloud Deployment (v1.1.0)",
+  "active_objective": "Fix Streamlit Cloud sys.path Import in ui/app.py",
   "status": "COMPLETED",
   "key_decisions": [],
   "touched_files": [],

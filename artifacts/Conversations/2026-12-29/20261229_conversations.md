@@ -60,3 +60,12 @@
 
 ### Summary
 สร้าง engine/barcode_service.py (zxing-cpp + Pillow), ui/components/scanner.py, engine/label_service.py (Sarabun Thai PDF 100x75mm & 100x50mm), เพิ่ม Label API Endpoints + UI Integration, อัปเกรด engine/database.py (PostgreSQL/Supabase/Neon + tomllib secrets), สร้าง engine/init_cloud_db.py, Dockerfile, render.yaml, packages.txt, .env.example, .streamlit/secrets.toml.example, docs/DEPLOYMENT.md, ทดสอบ pytest -v ผ่าน 36/36 (100%), ติด tag v1.1.0 และ push origin main --tags
+
+---
+
+## Topic: Fix Streamlit Cloud sys.path Import in ui/app.py
+- **Primary Intake:** `[👑 @lead]`
+- **Test Status:** No tests executed in this turn
+
+### Summary
+เพิ่ม ROOT_DIR เข้า sys.path ด้านบนสุดของ ui/app.py และ ui/components/scanner.py, ตรวจ __init__.py ครบ, ทดสอบ runpy จากโฟลเดอร์ ui/ และ pytest -v ผ่าน 36/36 (100%) และ push ขึ้น origin/main

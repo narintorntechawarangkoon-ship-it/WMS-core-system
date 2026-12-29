@@ -1,8 +1,14 @@
 from __future__ import annotations
 
 import os
+import sys
 from datetime import date, timedelta
+from pathlib import Path
 from typing import Any, Optional
+
+ROOT_DIR = Path(__file__).resolve().parent.parent
+if str(ROOT_DIR) not in sys.path:
+    sys.path.insert(0, str(ROOT_DIR))
 
 import httpx
 import pandas as pd
