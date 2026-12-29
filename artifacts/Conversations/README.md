@@ -1,5 +1,7 @@
 # Conversations Vault
 
+- 2026-12-29 — [👑 @lead]: [Phase 4 Outbound Picking, Short-Pick Handling & Dispatch](./2026-12-29/20261229_conversations.md) — สร้าง engine/outbound_service.py (get_optimized_pick_list, confirm_pick พร้อม Short-Pick + DEALLOCATE + คิว Cycle Count, และ atomic dispatch_order พร้อม State Machine Guard), เพิ่ม TaskStatus.SHORT_PICKED และ MovementType.DEALLOCATE, ทดสอบ pytest -v ผ่าน 29/29 (100%) และ push ขึ้น origin/main
+
 - 2026-12-29 — [👑 @lead]: [Phase 3 Inventory Control, FEFO Allocation & Concurrency](./2026-12-29/20261229_conversations.md) — อัปเกรด engine/inventory_service.py (transfer_stock, adjust_stock, ยุบรวม capacity helpers และ atomic conditional ALLOCATE), สร้าง engine/allocation_service.py (FEFO+FIFO multi-bin/multi-lot, concurrency lock, BACKORDER rollback, PICK tasks), เพิ่ม OrderStatus.BACKORDER, ทดสอบ pytest -v ผ่าน 25/25 (100%) และ push ขึ้น origin/main
 
 - 2026-12-29 — [👑 @lead]: [Phase 2 Inbound Receiving & Directed Putaway Engine](./2026-12-29/20261229_conversations.md) — พัฒนา engine/exceptions.py, engine/inventory_service.py (atomic record_movement + reconcile_ledger), engine/inbound_service.py (create_inbound_order, receive_goods, suggest_putaway_bin, confirm_putaway), เพิ่ม TaskStatus.COMPLETED และ pytest.ini, ทดสอบ pytest -v ผ่าน 20/20 (100%) และ push ขึ้น origin/main

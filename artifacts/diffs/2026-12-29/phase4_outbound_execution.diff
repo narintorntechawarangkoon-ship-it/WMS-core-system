@@ -1,0 +1,70 @@
+--- a/engine/models.py
++++ b/engine/models.py
+@@ -25,2 +25,3 @@
+     ALLOCATE = "ALLOCATE"
++    DEALLOCATE = "DEALLOCATE"
+     PICK = "PICK"
+@@ -52,2 +53,3 @@
+     COMPLETED = "COMPLETED"
++    SHORT_PICKED = "SHORT_PICKED"
+     CANCELLED = "CANCELLED"
+--- a/engine/inventory_service.py
++++ b/engine/inventory_service.py
+@@ -308,2 +308,41 @@
+                         f"Concurrent allocation conflict at location_id={from_location_id} "
++                        f"for item_id={item_id} lot='{norm_lot}'"
++                    )
++                session.expire(source)
++
++            elif movement_type == MovementType.DEALLOCATE:
++                if qty <= 0:
++                    raise WMSDomainError("DEALLOCATE qty must be positive")
++                if from_location_id is None or to_location_id is not None:
++                    raise WMSDomainError("DEALLOCATE requires from_location_id and no to_location_id")
++
++                source = _get_balance(
++                    session,
++                    location_id=from_location_id,
++                    item_id=item_id,
++                    lot_no=norm_lot,
++                    for_update=True,
++                )
++                if source is None or source.qty_allocated < qty:
++                    allocated = 0 if source is None else source.qty_allocated
++                    raise InsufficientStockError(
++                        f"Insufficient allocated stock to release: allocated={allocated}, requested={qty}"
++                    )
++
++                upd = (
++                    update(InventoryBalance)
++                    .where(
++                        InventoryBalance.id == source.id,
++                        InventoryBalance.qty_allocated >= qty,
++                    )
++                    .values(
++                        qty_allocated=InventoryBalance.qty_allocated - qty,
++                        updated_at=utc_now(),
++                    )
++                    .execution_options(synchronize_session=False)
++                )
++                res = session.exec(upd)
++                if res.rowcount != 1:
++                    raise InsufficientStockError(
++                        f"Concurrent deallocation conflict at location_id={from_location_id} "
+                         f"for item_id={item_id} lot='{norm_lot}'"
+@@ -589,3 +628,3 @@
+     for mv in session.exec(movement_stmt).all():
+-        if mv.movement_type == MovementType.ALLOCATE:
++        if mv.movement_type in (MovementType.ALLOCATE, MovementType.DEALLOCATE):
+             continue
+--- a/docs/DATABASE_SCHEMA.md
++++ b/docs/DATABASE_SCHEMA.md
+@@ -144,6 +144,6 @@
+ | `LocationType` | `RECEIVING`, `STORAGE`, `STAGING`, `DISPATCH`, `DAMAGED` | `locations.location_type` |
+-| `MovementType` | `RECEIVE`, `PUTAWAY`, `TRANSFER`, `ALLOCATE`, `PICK`, `DISPATCH`, `ADJUSTMENT` | `stock_movements.movement_type` |
++| `MovementType` | `RECEIVE`, `PUTAWAY`, `TRANSFER`, `ALLOCATE`, `DEALLOCATE`, `PICK`, `DISPATCH`, `ADJUSTMENT` | `stock_movements.movement_type` |
+ | `OrderStatus` | `DRAFT`, `OPEN`, `ALLOCATED`, `PICKED`, `DISPATCHED`, `BACKORDER`, `CANCELLED` | `inbound_orders.status`, `outbound_orders.status` |
+ | `TaskType` | `RECEIVE`, `PUTAWAY`, `PICK`, `TRANSFER`, `CYCLE_COUNT` | `warehouse_tasks.task_type` |
+-| `TaskStatus` | `OPEN`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED` | `warehouse_tasks.status` |
++| `TaskStatus` | `OPEN`, `IN_PROGRESS`, `COMPLETED`, `SHORT_PICKED`, `CANCELLED` | `warehouse_tasks.status` |
+ 

@@ -310,6 +310,45 @@ def record_movement(
                     )
                 session.expire(source)
 
+            elif movement_type == MovementType.DEALLOCATE:
+                if qty <= 0:
+                    raise WMSDomainError("DEALLOCATE qty must be positive")
+                if from_location_id is None or to_location_id is not None:
+                    raise WMSDomainError("DEALLOCATE requires from_location_id and no to_location_id")
+
+                source = _get_balance(
+                    session,
+                    location_id=from_location_id,
+                    item_id=item_id,
+                    lot_no=norm_lot,
+                    for_update=True,
+                )
+                if source is None or source.qty_allocated < qty:
+                    allocated = 0 if source is None else source.qty_allocated
+                    raise InsufficientStockError(
+                        f"Insufficient allocated stock to release: allocated={allocated}, requested={qty}"
+                    )
+
+                upd = (
+                    update(InventoryBalance)
+                    .where(
+                        InventoryBalance.id == source.id,
+                        InventoryBalance.qty_allocated >= qty,
+                    )
+                    .values(
+                        qty_allocated=InventoryBalance.qty_allocated - qty,
+                        updated_at=utc_now(),
+                    )
+                    .execution_options(synchronize_session=False)
+                )
+                res = session.exec(upd)
+                if res.rowcount != 1:
+                    raise InsufficientStockError(
+                        f"Concurrent deallocation conflict at location_id={from_location_id} "
+                        f"for item_id={item_id} lot='{norm_lot}'"
+                    )
+                session.expire(source)
+
             elif movement_type == MovementType.PICK:
                 if qty <= 0:
                     raise WMSDomainError("PICK qty must be positive")
@@ -587,7 +626,7 @@ def reconcile_ledger(
 
     ledger_totals: Dict[LedgerKey, int] = defaultdict(int)
     for mv in session.exec(movement_stmt).all():
-        if mv.movement_type == MovementType.ALLOCATE:
+        if mv.movement_type in (MovementType.ALLOCATE, MovementType.DEALLOCATE):
             continue
         if mv.to_location_id is not None:
             ledger_totals[(mv.to_location_id, mv.item_id, mv.lot_no)] += mv.qty

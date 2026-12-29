@@ -9,3 +9,8 @@
 - **Status:** Accepted
 - **Context:** Phase 3 introduces bin-to-bin transfer, stock adjustment, and concurrent FEFO/FIFO outbound allocation with all-or-nothing BACKORDER rollback on SQLite and PostgreSQL.
 - **Decision:** Add OrderStatus.BACKORDER; consolidate bin capacity helpers into engine/inventory_service.py for shared reuse by inbound_service and transfer_stock; enforce 3-layer anti-double-allocation protection (PostgreSQL FOR UPDATE, SQLite WAL + busy_timeout + per-DB lock, and atomic conditional SQL UPDATE inside inventory_service.record_movement).
+
+## ADR-003: Outbound Picking, Short-Pick DEALLOCATE Ledger, and Cycle Count Queue Reuse
+- **Status:** Accepted
+- **Context:** Phase 4 implements pick-path ordering, short-pick exception handling, and atomic order dispatch while preserving Inventory Ledger Invariant and Outbound Order State Machine integrity.
+- **Decision:** Add TaskStatus.SHORT_PICKED and MovementType.DEALLOCATE (handled atomically in inventory_service.record_movement and neutral to physical qty_on_hand in reconcile_ledger); reuse WarehouseTask(TaskType.CYCLE_COUNT) to queue discrepancy audits automatically on short-pick.

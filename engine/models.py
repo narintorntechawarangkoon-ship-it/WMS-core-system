@@ -23,6 +23,7 @@ class MovementType(str, Enum):
     PUTAWAY = "PUTAWAY"
     TRANSFER = "TRANSFER"
     ALLOCATE = "ALLOCATE"
+    DEALLOCATE = "DEALLOCATE"
     PICK = "PICK"
     DISPATCH = "DISPATCH"
     ADJUSTMENT = "ADJUSTMENT"
@@ -50,6 +51,7 @@ class TaskStatus(str, Enum):
     OPEN = "OPEN"
     IN_PROGRESS = "IN_PROGRESS"
     COMPLETED = "COMPLETED"
+    SHORT_PICKED = "SHORT_PICKED"
     CANCELLED = "CANCELLED"
 
 

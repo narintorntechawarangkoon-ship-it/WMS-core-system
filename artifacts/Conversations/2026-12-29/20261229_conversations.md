@@ -33,3 +33,12 @@
 
 ### Summary
 อัปเกรด engine/inventory_service.py (transfer_stock, adjust_stock, ยุบรวม capacity helpers และ atomic conditional ALLOCATE), สร้าง engine/allocation_service.py (FEFO+FIFO multi-bin/multi-lot, concurrency lock, BACKORDER rollback, PICK tasks), เพิ่ม OrderStatus.BACKORDER, ทดสอบ pytest -v ผ่าน 25/25 (100%) และ push ขึ้น origin/main
+
+---
+
+## Topic: Phase 4 Outbound Picking, Short-Pick Handling & Dispatch
+- **Primary Intake:** `[👑 @lead]`
+- **Test Status:** No tests executed in this turn
+
+### Summary
+สร้าง engine/outbound_service.py (get_optimized_pick_list, confirm_pick พร้อม Short-Pick + DEALLOCATE + คิว Cycle Count, และ atomic dispatch_order พร้อม State Machine Guard), เพิ่ม TaskStatus.SHORT_PICKED และ MovementType.DEALLOCATE, ทดสอบ pytest -v ผ่าน 29/29 (100%) และ push ขึ้น origin/main

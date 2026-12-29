@@ -142,10 +142,10 @@ erDiagram
 | Enum | Allowed Values | Used By |
 |---|---|---|
 | `LocationType` | `RECEIVING`, `STORAGE`, `STAGING`, `DISPATCH`, `DAMAGED` | `locations.location_type` |
-| `MovementType` | `RECEIVE`, `PUTAWAY`, `TRANSFER`, `ALLOCATE`, `PICK`, `DISPATCH`, `ADJUSTMENT` | `stock_movements.movement_type` |
+| `MovementType` | `RECEIVE`, `PUTAWAY`, `TRANSFER`, `ALLOCATE`, `DEALLOCATE`, `PICK`, `DISPATCH`, `ADJUSTMENT` | `stock_movements.movement_type` |
 | `OrderStatus` | `DRAFT`, `OPEN`, `ALLOCATED`, `PICKED`, `DISPATCHED`, `BACKORDER`, `CANCELLED` | `inbound_orders.status`, `outbound_orders.status` |
 | `TaskType` | `RECEIVE`, `PUTAWAY`, `PICK`, `TRANSFER`, `CYCLE_COUNT` | `warehouse_tasks.task_type` |
-| `TaskStatus` | `OPEN`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED` | `warehouse_tasks.status` |
+| `TaskStatus` | `OPEN`, `IN_PROGRESS`, `COMPLETED`, `SHORT_PICKED`, `CANCELLED` | `warehouse_tasks.status` |
 
 ---
 
