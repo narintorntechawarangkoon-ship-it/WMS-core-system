@@ -1,0 +1,35 @@
+---
+name: auto-learn
+description: "Post-task rule drafting and new-skill creation workflow (replaces native /learn & /compound) triggered on recurring fixes, user rule updates, or repeatable multi-step tasks — checks existing files first and always requires /approve."
+---
+
+# Skill: auto-learn
+
+> **Purpose:** Turn recurring error fixes, user-provided rule changes, and repeatable multi-step workflows into durable, non-duplicated Linter/Rule/Skill updates without conflicting with Antigravity's native `/learn` command — strictly gated by `/approve`.
+
+## 1. Deterministic Intake (`workflow_ops.py learn`) & Trigger Criteria
+- **Zero-Token Memory (`.agents/ck/learning_memory.json` v1.1.0):** Use `python .agents/scripts/workflow_ops.py learn` (Zero-Secrets Filter + strictly no unattended self-mutation of rules/code):
+  - Record user pushback/corrections via `learn record-correction --category "<C>" --mistake "<M>" --preferred "<P>"` (`count >= 2` -> `AUTO_LEARN_CANDIDATE`, highest priority).
+  - Record recurring technical errors via `learn record-error --type "<T>" --context "<C>" --resolution "<R>"` (`count >= 2` -> `AUTO_LEARN_CANDIDATE`; passive `recurred_after_promotion` tracking if it recurs after promotion).
+  - Mine recurring patterns from logs/tasks/bugs via `learn mine [--min-count 3]`, manage user working preferences (`<= 10`) via `learn profile --op <set|remove|list>`, and inspect candidates via `learn list --candidates-only`.
+  - When `auto_features.auto_learn` is enabled in `.agents/ck/context.json`, `SessionStart` surfaces up to `3` top `AUTO_LEARN_CANDIDATE` / `PROMOTED_RECURRING` items automatically (when disabled, never auto-suggest; users may still invoke `/auto-learn` or `learn` CLI manually anytime).
+- Proactively suggest `auto-learn` (via a clickable `ask_question` choice at task closure or immediately after a user correction) **only when `auto_features.auto_learn` is enabled** whenever:
+1. **Recurring Error Fixed:** The task resolved a bug, hook/test failure, or operational mistake that could easily recur.
+2. **User Rule Modification:** The user gave new instructions, preferences, or guardrails for future sessions.
+3. **Agent Self-Mistake:** An agent discovered its own error and needs a permanent preventive guard.
+4. **Repeatable Multi-Step Procedure:** A new recurring workflow is needed that is not covered by existing skills or native Harness features.
+
+## 2. 4-Step Auto-Learn Procedure (Cheapest Effective Guard First)
+1. **Classify the Lesson (`3` Modes + Solution Archive):**
+   - **Mode 1 — Automated Test / Linter *(Preferred for deterministic rules)*:** Add a regression test in `tests/` / `.agents/scripts/test_*.py` or a check in `verify_workflow.py` / `workflow_hooks.py`.
+   - **Mode 2 — Draft / Update Rule (`Rule Draft`):** Prefer task-scoped `.agents/rules/*.md` (keep `AGENTS.md` $\le 10,000$ bytes for always-loaded essentials only).
+   - **Mode 3 — Draft New Skill (`New Skill Scaffold`):** Draft `.agents/skills/<slug>/SKILL.md` (`name` matching folder, valid `description`, `<= 300` lines) plus the required agent YAML `skills:` registration (preventing `orphan_skills`) and `.agents/rules/rules.md` index link.
+   - **Solution / Lesson Record (`artifacts/solutions/` or `artifacts/Lessons/`):** Store deep troubleshooting context outside always-loaded rules.
+2. **Check Existing Files & Harness First (Zero Redundancy & Zero Conflict):**
+   - Search `AGENTS.md`, `.agents/rules/*.md`, `.agents/skills/*/SKILL.md`, and native Harness commands (`/plan`, `/grill-me`, `/compact`, `/learn`, `/boost`, `/teamwork`, `/schedule`) first. Update or consolidate existing rules/skills instead of duplicating.
+3. **Draft Proposal & Clickable `/approve` Gate:**
+   - Never silently modify `AGENTS.md`, `.agents/rules/`, `.agents/skills/`, or `.agents/agents/`.
+   - Present a concise **Auto-Learn Proposal** (selected mode, target files, exact drafted content, recurrence prevention rationale, conflict/redundancy check) and call `ask_question` in the same turn (`Approve & apply Auto-Learn update (/approve) (Recommended)` / `Adjust wording` / `Skip for now`).
+4. **Backup, Apply, Verify & Close Candidate (Post-`/approve` Only):**
+   - Run Pre-Action Backup (`workflow_ops.py backup`), apply the minimal approved edit, verify `verify_workflow.py` (`Exit 0`) and `AGENTS.md <= 10,000` bytes.
+   - Close the candidate via `learn promote --id <id> --target <test|hook|rule|skill|cli|solution> [--save-solution]` (or `learn dismiss --id <id>` if skipped), track effectiveness or retire obsolete rules via `learn verify-outcome --id <id> --result <effective|recurred|obsolete>`, prune stale `OBSERVING` items via `learn prune --stale-days 60 [--apply]`, and record the update via `workflow_ops.py log-turn`.

@@ -1,0 +1,6 @@
+{
+  "name": "context_bar",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Context Memory Usage 4-level live sidecar meter"
+}
