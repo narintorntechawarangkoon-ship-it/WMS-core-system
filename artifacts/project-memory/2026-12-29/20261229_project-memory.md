@@ -19,3 +19,8 @@
 - **Status:** Accepted
 - **Context:** Phase 5 completes the WMS MVP with Blind Cycle Count, live warehouse KPIs, REST endpoints, and a 5-tab Streamlit UI while preserving strict layer isolation and Inventory Ledger Invariant.
 - **Decision:** Add dedicated CycleCountTask table and CycleCountStatus enum (OPEN, PENDING_APPROVAL, COMPLETED, CANCELLED); enforce zero system_qty/qty_on_hand exposure via BlindCountTaskView/BlindCountTaskResponse; route all variance adjustments through inventory_service.adjust_stock(); decouple ui/app.py from engine/ via FastAPI REST endpoints with structured 400/404/409 error handlers.
+
+## ADR-005: Mobile Barcode/QR (zxing-cpp), Thai PDF Labels (Sarabun), and Pure-Python Cloud PostgreSQL Secrets
+- **Status:** Accepted
+- **Context:** Phase 6 adds mobile/handheld barcode & QR scanning, Thai PDF carton/location labels, and Supabase/Neon PostgreSQL cloud deployment while preserving engine/ pure-Python isolation (no streamlit import).
+- **Decision:** Use prebuilt zxing-cpp + Pillow for Code 128/QR decoding with autocontrast fallback; bundle open-source Sarabun TTF fonts in assets/fonts/ with 300 DPI Code 128 rendering and offline fallback; normalize postgres:// to postgresql+psycopg:// with pool_pre_ping=True, pool_recycle=300, sslmode=require, and pure-Python tomllib fallback for .streamlit/secrets.toml.

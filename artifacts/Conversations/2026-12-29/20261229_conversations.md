@@ -51,3 +51,12 @@
 
 ### Summary
 สร้าง engine/cycle_count_service.py (Blind DTO ไม่เปิดเผยยอดระบบ + PENDING_APPROVAL + approve ผ่าน adjust_stock), engine/kpi_service.py (Accuracy/Space/Fill Rate/Near-Expiry 30d), api/main.py (FastAPI ครบวงจร + 400/404/409), ui/app.py (Streamlit 5 แท็บ), README.md, ทดสอบ pytest -v ผ่าน 32/32 (100%), ติด tag v1.0.0 และ push origin main --tags
+
+---
+
+## Topic: Phase 6 Mobile Barcode/QR Scanner, Thai PDF Labels & Cloud Deployment (v1.1.0)
+- **Primary Intake:** `[👑 @lead]`
+- **Test Status:** No tests executed in this turn
+
+### Summary
+สร้าง engine/barcode_service.py (zxing-cpp + Pillow), ui/components/scanner.py, engine/label_service.py (Sarabun Thai PDF 100x75mm & 100x50mm), เพิ่ม Label API Endpoints + UI Integration, อัปเกรด engine/database.py (PostgreSQL/Supabase/Neon + tomllib secrets), สร้าง engine/init_cloud_db.py, Dockerfile, render.yaml, packages.txt, .env.example, .streamlit/secrets.toml.example, docs/DEPLOYMENT.md, ทดสอบ pytest -v ผ่าน 36/36 (100%), ติด tag v1.1.0 และ push origin main --tags

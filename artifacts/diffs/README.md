@@ -1,5 +1,7 @@
 # Unified Diffs Index (`-U1`)
 
+- 2026-12-29 — [Diff: `phase6_barcode_pdf_cloud` (5 file(s), 478 lines, backup `20261229T104937398850Z_phase6_barcode_pdf_cloud`)](./2026-12-29/phase6_barcode_pdf_cloud.diff)
+
 - 2026-12-29 — [Diff: `phase5_cycle_count_api_ui` (2 file(s), 54 lines, backup `20261229T085745344169Z_phase5_cycle_count_api_ui`)](./2026-12-29/phase5_cycle_count_api_ui.diff)
 
 - 2026-12-29 — [Diff: `phase4_outbound_execution` (3 file(s), 70 lines, backup `20261229T085352545068Z_phase4_outbound_picking_dispatch`)](./2026-12-29/phase4_outbound_execution.diff)

@@ -8,7 +8,19 @@ import httpx
 import pandas as pd
 import streamlit as st
 
-DEFAULT_API_URL = os.getenv("WMS_API_URL", "http://127.0.0.1:8000")
+from engine.barcode_service import ScanPayloadType
+from ui.components.scanner import render_barcode_scanner
+
+
+def _resolve_default_api_url() -> str:
+    try:
+        secret_url = st.secrets.get("API_BASE_URL") or st.secrets.get("WMS_API_URL")
+        if isinstance(secret_url, str) and secret_url.strip():
+            return secret_url.strip()
+    except Exception:
+        pass
+    return os.getenv("API_BASE_URL") or os.getenv("WMS_API_URL") or "http://127.0.0.1:8000"
+
 
 st.set_page_config(
     page_title="WMS Core System",
@@ -39,11 +51,32 @@ def _api_request(
         return False, f"Connection error: {exc}"
 
 
+def _api_fetch_pdf(
+    base_url: str,
+    path: str,
+    *,
+    params: Optional[dict[str, Any]] = None,
+) -> tuple[bool, Any]:
+    url = f"{base_url.rstrip('/')}{path}"
+    try:
+        with httpx.Client(timeout=20.0) as client:
+            response = client.get(url, params=params)
+        if response.status_code >= 400:
+            try:
+                detail = response.json().get("detail", response.text)
+            except Exception:
+                detail = response.text
+            return False, f"HTTP {response.status_code}: {detail}"
+        return True, response.content
+    except httpx.HTTPError as exc:
+        return False, f"Connection error: {exc}"
+
+
 st.title("WMS Core System — Warehouse Operations & KPI Console")
 
 with st.sidebar:
     st.header("Connection & Operator")
-    api_url = st.text_input("FastAPI Base URL", value=DEFAULT_API_URL)
+    api_url = st.text_input("FastAPI Base URL", value=_resolve_default_api_url())
     operator_id = st.text_input("Operator ID", value="op-01")
     supervisor_id = st.text_input("Supervisor ID", value="sup-01")
 
@@ -104,25 +137,36 @@ with tab1:
             st.success("No items expiring within the selected window.")
 
 with tab2:
-    st.subheader("Inbound Receiving & Directed Putaway")
+    st.subheader("Inbound Receiving, Directed Putaway & Label Printing")
     ok_items, items_data = _api_request("GET", api_url, "/items")
     ok_locs, locs_data = _api_request("GET", api_url, "/locations")
     items_list = items_data if ok_items else []
     locs_list = locs_data if ok_locs else []
     sku_options = [item["sku"] for item in items_list]
     sku_to_item = {item["sku"]: item for item in items_list}
+    barcode_to_sku = {item["barcode"]: item["sku"] for item in items_list}
     receiving_locs = [loc["code"] for loc in locs_list if loc["location_type"] == "RECEIVING"]
     storage_locs = [loc["code"] for loc in locs_list if loc["location_type"] == "STORAGE"]
 
-    barcode_input = st.text_input("Scan / Enter Item Barcode", placeholder="e.g. 8850001000011")
+    inbound_scan = render_barcode_scanner(
+        key_prefix="inbound",
+        label="Inbound Barcode / QR Scanner",
+    )
     scanned_sku: Optional[str] = None
-    if barcode_input.strip():
-        ok_bc, bc_item = _api_request("GET", api_url, f"/items/by-barcode/{barcode_input.strip()}")
-        if ok_bc:
-            scanned_sku = bc_item["sku"]
-            st.info(f"Matched Barcode: {bc_item['sku']} — {bc_item['name']} ({bc_item['uom']})")
+    scanned_lot: Optional[str] = None
+    scanned_expiry: Optional[date] = None
+    scanned_location: Optional[str] = None
+
+    if inbound_scan is not None:
+        if inbound_scan.payload_type == ScanPayloadType.LOT_QR:
+            scanned_sku = inbound_scan.sku
+            scanned_lot = inbound_scan.lot_no
+            scanned_expiry = inbound_scan.expiry_date
+        elif inbound_scan.payload_type == ScanPayloadType.LOCATION:
+            scanned_location = inbound_scan.location_code
         else:
-            st.error(str(bc_item))
+            code = inbound_scan.item_code or ""
+            scanned_sku = barcode_to_sku.get(code, code if code in sku_to_item else None)
 
     col_in1, col_in2 = st.columns(2)
     with col_in1:
@@ -159,9 +203,9 @@ with tab2:
             rcv_sku_idx = sku_options.index(scanned_sku) if scanned_sku in sku_options else 0
             rcv_sku = st.selectbox("SKU to Receive", options=sku_options or [""], index=rcv_sku_idx)
             rcv_qty = st.number_input("Receive Qty", min_value=1, value=20, step=1)
-            rcv_lot = st.text_input("Lot No", value="LOT-2026-01")
+            rcv_lot = st.text_input("Lot No", value=scanned_lot or "LOT-2026-01")
             has_expiry = st.checkbox("Has Expiry Date", value=True)
-            rcv_expiry = st.date_input("Expiry Date", value=date.today() + timedelta(days=25))
+            rcv_expiry = st.date_input("Expiry Date", value=scanned_expiry or (date.today() + timedelta(days=25)))
             rcv_loc = st.selectbox("Receiving Dock", options=receiving_locs or ["A-00-RCV-L01-B01"])
             submit_rcv = st.form_submit_button("Confirm Receipt")
             if submit_rcv and selected_po_label in in_order_options:
@@ -182,12 +226,31 @@ with tab2:
                 )
                 if ok_rcv:
                     task_info = rcv_res["putaway_task"]
+                    st.session_state["last_received_label"] = {
+                        "sku": rcv_sku,
+                        "lot_no": rcv_lot,
+                        "location_code": task_info.get("suggested_location_code") or rcv_loc,
+                        "qty_text": f"{int(rcv_qty)} {sku_to_item.get(rcv_sku, {}).get('uom', 'EA')}",
+                        "mfg_date": date.today().isoformat(),
+                        "exp_date": rcv_expiry.isoformat() if has_expiry else "",
+                    }
                     st.success(
                         f"Received! Putaway Task #{task_info['id']} created. "
                         f"Suggested Bin: {task_info.get('suggested_location_code') or 'Manual selection'}"
                     )
                 else:
                     st.error(str(rcv_res))
+
+    if "last_received_label" in st.session_state:
+        lbl = st.session_state["last_received_label"]
+        ok_pdf, pdf_bytes = _api_fetch_pdf(api_url, "/api/labels/carton", params=lbl)
+        if ok_pdf:
+            st.download_button(
+                label=f"ดาวน์โหลดฉลาก PDF ({lbl['sku']} / {lbl['lot_no']})",
+                data=pdf_bytes,
+                file_name=f"carton_{lbl['sku']}_{lbl['lot_no']}.pdf",
+                mime="application/pdf",
+            )
 
     st.markdown("#### 3. Directed Putaway Tasks")
     ok_put_tasks, put_tasks = _api_request("GET", api_url, "/inbound/putaway/tasks", params={"status_filter": "OPEN"})
@@ -198,7 +261,7 @@ with tab2:
         selected_put_label = st.selectbox("Select Putaway Task", options=list(task_map.keys()))
         sel_task = task_map[selected_put_label]
 
-        col_s1, col_s2 = st.columns(2)
+        col_s1, col_s2, col_s3 = st.columns(3)
         with col_s1:
             if st.button("Suggest Optimal Bin"):
                 ok_sug, sug = _api_request(
@@ -212,8 +275,8 @@ with tab2:
                 else:
                     st.error(str(sug))
         with col_s2:
-            default_bin = sel_task.get("to_location_code")
-            bin_idx = storage_locs.index(default_bin) if default_bin in storage_locs else 0
+            preferred_bin = scanned_location if scanned_location in storage_locs else sel_task.get("to_location_code")
+            bin_idx = storage_locs.index(preferred_bin) if preferred_bin in storage_locs else 0
             target_bin = st.selectbox("Target Storage Bin", options=storage_locs or [""], index=bin_idx)
             if st.button("Confirm Putaway", type="primary"):
                 ok_cp, cp_res = _api_request(
@@ -231,11 +294,29 @@ with tab2:
                     st.rerun()
                 else:
                     st.error(str(cp_res))
+        with col_s3:
+            ok_tp, task_pdf = _api_fetch_pdf(
+                api_url,
+                "/api/labels/carton",
+                params={
+                    "sku": sel_task["sku"],
+                    "lot_no": sel_task.get("lot_no") or "DEFAULT",
+                    "location_code": target_bin or (sel_task.get("to_location_code") or "-"),
+                    "qty_text": f"{sel_task['qty_expected']} EA",
+                },
+            )
+            if ok_tp:
+                st.download_button(
+                    label="ดาวน์โหลดฉลาก PDF ของงานนี้",
+                    data=task_pdf,
+                    file_name=f"carton_{sel_task['sku']}_{sel_task.get('lot_no') or 'DEFAULT'}.pdf",
+                    mime="application/pdf",
+                )
     else:
         st.info("No open putaway tasks.")
 
 with tab3:
-    st.subheader("Inventory Balances & StockMovement Ledger Explorer")
+    st.subheader("Inventory Balances, Ledger Explorer & Label Printing")
     f1, f2, f3 = st.columns(3)
     filter_sku = f1.text_input("Filter SKU", value="")
     filter_loc = f2.text_input("Filter Location Code", value="")
@@ -252,6 +333,52 @@ with tab3:
     ok_bal, balances = _api_request("GET", api_url, "/inventory/balances", params=bal_params)
     if ok_bal and balances:
         st.dataframe(pd.DataFrame(balances), use_container_width=True, hide_index=True)
+
+        lbl_col1, lbl_col2 = st.columns(2)
+        with lbl_col1:
+            bal_map = {
+                f"{b['sku']} | Lot {b['lot_no']} | {b['location_code']} (OnHand={b['qty_on_hand']})": b
+                for b in balances
+            }
+            sel_bal_label = st.selectbox("เลือกสต็อกเพื่อพิมพ์ฉลากสินค้า (Carton PDF)", options=list(bal_map.keys()))
+            sel_bal = bal_map[sel_bal_label]
+            ok_c_pdf, c_pdf = _api_fetch_pdf(
+                api_url,
+                "/api/labels/carton",
+                params={
+                    "sku": sel_bal["sku"],
+                    "lot_no": sel_bal["lot_no"],
+                    "location_code": sel_bal["location_code"],
+                    "qty_text": f"{sel_bal['qty_on_hand']} EA",
+                    "exp_date": sel_bal.get("expiry_date") or "",
+                },
+            )
+            if ok_c_pdf:
+                st.download_button(
+                    label="ดาวน์โหลดฉลาก PDF (Carton Label)",
+                    data=c_pdf,
+                    file_name=f"carton_{sel_bal['sku']}_{sel_bal['lot_no']}.pdf",
+                    mime="application/pdf",
+                )
+        with lbl_col2:
+            selected_loc_labels = st.multiselect(
+                "เลือกพิกัดชั้นวางเพื่อพิมพ์ฉลาก PDF (Location Labels)",
+                options=storage_locs,
+                default=storage_locs[:5] if storage_locs else [],
+            )
+            if selected_loc_labels:
+                ok_l_pdf, l_pdf = _api_fetch_pdf(
+                    api_url,
+                    "/api/labels/locations",
+                    params={"location_codes": ",".join(selected_loc_labels)},
+                )
+                if ok_l_pdf:
+                    st.download_button(
+                        label=f"ดาวน์โหลดฉลาก PDF ({len(selected_loc_labels)} พิกัด)",
+                        data=l_pdf,
+                        file_name="warehouse_location_labels.pdf",
+                        mime="application/pdf",
+                    )
     elif ok_bal:
         st.info("No matching stock balances found.")
     else:
@@ -310,6 +437,11 @@ with tab3:
 
 with tab4:
     st.subheader("Outbound FEFO Allocation, Pick Path & Dispatch")
+    pick_scan = render_barcode_scanner(
+        key_prefix="outbound_pick",
+        label="Picking Verification Scanner (Scan Bin / SKU / Lot QR)",
+    )
+
     col_o1, col_o2 = st.columns(2)
     with col_o1:
         st.markdown("#### 1. Create Outbound Order")
@@ -378,11 +510,27 @@ with tab4:
                 st.dataframe(pd.DataFrame(pick_list), use_container_width=True, hide_index=True)
                 open_picks = [t for t in pick_list if t["status"] == "OPEN"]
                 if open_picks:
-                    pick_map = {
-                        f"#{t['id']} | {t['from_location_code']} | {t['sku']} (Lot {t['lot_no']}) target={t['qty_expected']}": t
+                    pick_labels = [
+                        f"#{t['id']} | {t['from_location_code']} | {t['sku']} (Lot {t['lot_no']}) target={t['qty_expected']}"
                         for t in open_picks
-                    }
-                    sel_pick_label = st.selectbox("Pick Task to Confirm", options=list(pick_map.keys()))
+                    ]
+                    pick_map = dict(zip(pick_labels, open_picks))
+                    default_pick_idx = 0
+                    if pick_scan is not None:
+                        for idx, t in enumerate(open_picks):
+                            if (
+                                (pick_scan.location_code and t["from_location_code"] == pick_scan.location_code)
+                                or (pick_scan.sku and t["sku"] == pick_scan.sku)
+                                or (pick_scan.item_code and t["barcode"] == pick_scan.item_code)
+                            ):
+                                default_pick_idx = idx
+                                break
+
+                    sel_pick_label = st.selectbox(
+                        "Pick Task to Confirm",
+                        options=pick_labels,
+                        index=default_pick_idx,
+                    )
                     sel_pick = pick_map[sel_pick_label]
                     picked_qty = st.number_input(
                         "Actual Picked Qty (lower triggers Short-Pick)",
@@ -416,12 +564,25 @@ with tab4:
 
 with tab5:
     st.subheader("Blind Cycle Count & Supervisor Variance Approval")
+    cc_scan = render_barcode_scanner(
+        key_prefix="cycle_count",
+        label="Cycle Count Location / Item Scanner",
+    )
     cc_col1, cc_col2 = st.columns(2)
 
     with cc_col1:
         st.markdown("#### Operator View — Blind Count (System Qty Hidden)")
+        cc_default_loc_idx = 0
+        if cc_scan is not None and cc_scan.location_code in storage_locs:
+            cc_default_loc_idx = storage_locs.index(cc_scan.location_code)
+
         with st.form("create_cc_form"):
-            cc_loc = st.selectbox("Location to Count", options=storage_locs or [""], key="cc_loc")
+            cc_loc = st.selectbox(
+                "Location to Count",
+                options=storage_locs or [""],
+                index=cc_default_loc_idx,
+                key="cc_loc",
+            )
             if st.form_submit_button("Generate Blind Count Task"):
                 ok_cc, cc_res = _api_request(
                     "POST",
@@ -439,11 +600,27 @@ with tab5:
         open_cc_list = open_cc_tasks if ok_open_cc else []
         if open_cc_list:
             st.dataframe(pd.DataFrame(open_cc_list), use_container_width=True, hide_index=True)
-            cc_map = {
-                f"#{t['task_id']} {t['count_no']} | {t['location_code']} | {t['sku']} (Lot {t['lot_no']})": t
+            cc_labels = [
+                f"#{t['task_id']} {t['count_no']} | {t['location_code']} | {t['sku']} (Lot {t['lot_no']})"
                 for t in open_cc_list
-            }
-            sel_cc_label = st.selectbox("Select Open Blind Task", options=list(cc_map.keys()))
+            ]
+            cc_map = dict(zip(cc_labels, open_cc_list))
+            default_cc_idx = 0
+            if cc_scan is not None:
+                for idx, t in enumerate(open_cc_list):
+                    if (
+                        (cc_scan.location_code and t["location_code"] == cc_scan.location_code)
+                        or (cc_scan.sku and t["sku"] == cc_scan.sku)
+                        or (cc_scan.item_code and t["barcode"] == cc_scan.item_code)
+                    ):
+                        default_cc_idx = idx
+                        break
+
+            sel_cc_label = st.selectbox(
+                "Select Open Blind Task",
+                options=cc_labels,
+                index=default_cc_idx,
+            )
             sel_cc = cc_map[sel_cc_label]
             counted_qty = st.number_input("Physical Counted Qty", min_value=0, value=0, step=1)
             if st.button("Submit Physical Count"):

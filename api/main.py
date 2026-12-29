@@ -6,7 +6,7 @@ from datetime import date, datetime
 from typing import Generator, List, Optional
 
 from fastapi import Depends, FastAPI, Query, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, Response
 from pydantic import BaseModel, Field
 from sqlalchemy.exc import IntegrityError
 from sqlmodel import Session, select
@@ -36,6 +36,7 @@ from engine.inbound_service import (
 )
 from engine.inventory_service import adjust_stock, reconcile_ledger, transfer_stock
 from engine.kpi_service import calculate_kpi_summary
+from engine.label_service import generate_carton_label_pdf, generate_location_label_pdf
 from engine.models import (
     CycleCountStatus,
     InboundOrder,
@@ -793,3 +794,68 @@ def api_kpi_summary(
         expiry_window_days=expiry_window_days,
     )
     return asdict(summary)
+
+
+@app.get("/api/labels/carton")
+def api_carton_label_pdf(
+    sku: str = Query(..., min_length=1),
+    lot_no: str = Query(default="DEFAULT"),
+    location_code: str = Query(default="-"),
+    qty_text: str = Query(default="1 EA"),
+    mfg_date: Optional[str] = Query(default=None),
+    exp_date: Optional[str] = Query(default=None),
+    item_name: Optional[str] = Query(default=None),
+    session: Session = Depends(get_db_session),
+) -> Response:
+    resolved_name = (item_name or "").strip()
+    if not resolved_name:
+        item = session.exec(select(Item).where(Item.sku == sku)).first()
+        resolved_name = item.name if item is not None else sku
+
+    pdf_bytes = generate_carton_label_pdf(
+        item_name=resolved_name,
+        sku=sku,
+        lot_no=lot_no,
+        location_code=location_code,
+        qty_text=qty_text,
+        mfg_date=mfg_date,
+        exp_date=exp_date,
+    )
+    safe_name = f"carton_{sku}_{lot_no}.pdf".replace(" ", "_")
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": f'inline; filename="{safe_name}"'},
+    )
+
+
+@app.get("/api/labels/locations")
+def api_location_labels_pdf(
+    location_codes: Optional[List[str]] = Query(default=None),
+    session: Session = Depends(get_db_session),
+) -> Response:
+    parsed_codes: List[str] = []
+    if location_codes:
+        for entry in location_codes:
+            for token in entry.split(","):
+                cleaned = token.strip()
+                if cleaned:
+                    parsed_codes.append(cleaned)
+    else:
+        storage_locs = session.exec(
+            select(Location)
+            .where(
+                Location.location_type == LocationType.STORAGE,
+                Location.is_active == True,  # noqa: E712
+            )
+            .order_by(Location.code)
+        ).all()
+        parsed_codes = [loc.code for loc in storage_locs]
+
+    pdf_bytes = generate_location_label_pdf(parsed_codes)
+    return Response(
+        content=pdf_bytes,
+        media_type="application/pdf",
+        headers={"Content-Disposition": 'inline; filename="location_labels.pdf"'},
+    )
+

@@ -1,0 +1,2 @@
+fonts-tlwg-loma
+fonts-dejavu-core

@@ -1,5 +1,7 @@
 # Project Memory & ADR Index
 
+- 2026-12-29 — [ADR-005: Mobile Barcode/QR (zxing-cpp), Thai PDF Labels (Sarabun), and Pure-Python Cloud PostgreSQL Secrets](./2026-12-29/20261229_project-memory.md)
+
 - 2026-12-29 — [ADR-004: Blind Cycle Count Security DTO, Real-Time KPI Engine, FastAPI REST & Streamlit UI (v1.0.0)](./2026-12-29/20261229_project-memory.md)
 
 - 2026-12-29 — [ADR-003: Outbound Picking, Short-Pick DEALLOCATE Ledger, and Cycle Count Queue Reuse](./2026-12-29/20261229_project-memory.md)
