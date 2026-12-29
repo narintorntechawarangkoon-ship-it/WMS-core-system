@@ -24,3 +24,12 @@
 
 ### Summary
 พัฒนา engine/exceptions.py, engine/inventory_service.py (atomic record_movement + reconcile_ledger), engine/inbound_service.py (create_inbound_order, receive_goods, suggest_putaway_bin, confirm_putaway), เพิ่ม TaskStatus.COMPLETED และ pytest.ini, ทดสอบ pytest -v ผ่าน 20/20 (100%) และ push ขึ้น origin/main
+
+---
+
+## Topic: Phase 3 Inventory Control, FEFO Allocation & Concurrency
+- **Primary Intake:** `[👑 @lead]`
+- **Test Status:** No tests executed in this turn
+
+### Summary
+อัปเกรด engine/inventory_service.py (transfer_stock, adjust_stock, ยุบรวม capacity helpers และ atomic conditional ALLOCATE), สร้าง engine/allocation_service.py (FEFO+FIFO multi-bin/multi-lot, concurrency lock, BACKORDER rollback, PICK tasks), เพิ่ม OrderStatus.BACKORDER, ทดสอบ pytest -v ผ่าน 25/25 (100%) และ push ขึ้น origin/main

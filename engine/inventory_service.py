@@ -3,25 +3,30 @@ from __future__ import annotations
 from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date
-from typing import Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Sequence, Tuple, Union
 
+from sqlalchemy import update
 from sqlmodel import Session, select
 
 from engine.exceptions import (
+    CapacityExceededError,
     EntityNotFoundError,
     InsufficientStockError,
+    InvalidLocationTypeError,
     WMSDomainError,
 )
 from engine.models import (
     InventoryBalance,
     Item,
     Location,
+    LocationType,
     MovementType,
     StockMovement,
     utc_now,
 )
 
 LedgerKey = Tuple[int, int, str]
+CAPACITY_EPSILON = 1e-9
 
 
 @dataclass(frozen=True)
@@ -49,18 +54,89 @@ def _normalize_lot_no(lot_no: Optional[str]) -> str:
     return cleaned if cleaned else "DEFAULT"
 
 
+def _resolve_location(session: Session, loc_ref: Union[str, int, Location]) -> Location:
+    if isinstance(loc_ref, Location):
+        if loc_ref.id is None:
+            raise EntityNotFoundError("Location has no persisted id")
+        persisted = session.get(Location, loc_ref.id)
+        if persisted is None:
+            raise EntityNotFoundError(f"Location id={loc_ref.id} not found")
+        return persisted
+    if isinstance(loc_ref, int):
+        loc = session.get(Location, loc_ref)
+        if loc is None:
+            raise EntityNotFoundError(f"Location id={loc_ref} not found")
+        return loc
+    loc = session.exec(select(Location).where(Location.code == loc_ref)).first()
+    if loc is None:
+        raise EntityNotFoundError(f"Location code='{loc_ref}' not found")
+    return loc
+
+
+def compute_used_capacity_by_location(
+    session: Session,
+    location_ids: Optional[Sequence[int]] = None,
+) -> Dict[int, Tuple[float, float]]:
+    stmt = (
+        select(
+            InventoryBalance.location_id,
+            InventoryBalance.qty_on_hand,
+            Item.unit_weight_kg,
+            Item.unit_volume_m3,
+        )
+        .join(Item, InventoryBalance.item_id == Item.id)
+        .where(InventoryBalance.qty_on_hand > 0)
+    )
+    if location_ids is not None:
+        if not location_ids:
+            return {}
+        stmt = stmt.where(InventoryBalance.location_id.in_(location_ids))
+
+    usage: Dict[int, List[float]] = defaultdict(lambda: [0.0, 0.0])
+    for loc_id, qty_on_hand, unit_w, unit_v in session.exec(stmt).all():
+        usage[loc_id][0] += qty_on_hand * unit_w
+        usage[loc_id][1] += qty_on_hand * unit_v
+    return {loc_id: (vals[0], vals[1]) for loc_id, vals in usage.items()}
+
+
+def check_bin_capacity(
+    session: Session,
+    location: Location,
+    item: Item,
+    qty: int,
+    usage_map: Optional[Dict[int, Tuple[float, float]]] = None,
+) -> bool:
+    assert location.id is not None
+    if usage_map is None:
+        usage_map = compute_used_capacity_by_location(session, [location.id])
+    used_weight, used_volume = usage_map.get(location.id, (0.0, 0.0))
+    remaining_weight = location.max_weight_kg - used_weight
+    remaining_volume = location.max_volume_m3 - used_volume
+    needed_weight = qty * item.unit_weight_kg
+    needed_volume = qty * item.unit_volume_m3
+    return (
+        remaining_weight + CAPACITY_EPSILON >= needed_weight
+        and remaining_volume + CAPACITY_EPSILON >= needed_volume
+    )
+
+
 def _get_balance(
     session: Session,
     *,
     location_id: int,
     item_id: int,
     lot_no: str,
+    for_update: bool = False,
 ) -> Optional[InventoryBalance]:
     stmt = select(InventoryBalance).where(
         InventoryBalance.location_id == location_id,
         InventoryBalance.item_id == item_id,
         InventoryBalance.lot_no == lot_no,
     )
+    if for_update:
+        bind = session.get_bind()
+        if bind is not None and bind.dialect.name != "sqlite":
+            stmt = stmt.with_for_update()
     return session.exec(stmt).first()
 
 
@@ -170,6 +246,7 @@ def record_movement(
                     location_id=from_location_id,
                     item_id=item_id,
                     lot_no=norm_lot,
+                    for_update=True,
                 )
                 if source is None or source.available_qty < qty:
                     available = 0 if source is None else source.available_qty
@@ -205,15 +282,33 @@ def record_movement(
                     location_id=from_location_id,
                     item_id=item_id,
                     lot_no=norm_lot,
+                    for_update=True,
                 )
                 if source is None or source.available_qty < qty:
                     available = 0 if source is None else source.available_qty
                     raise InsufficientStockError(
                         f"Insufficient available stock to allocate: available={available}, requested={qty}"
                     )
-                source.qty_allocated += qty
-                source.updated_at = utc_now()
-                session.add(source)
+
+                upd = (
+                    update(InventoryBalance)
+                    .where(
+                        InventoryBalance.id == source.id,
+                        (InventoryBalance.qty_on_hand - InventoryBalance.qty_allocated) >= qty,
+                    )
+                    .values(
+                        qty_allocated=InventoryBalance.qty_allocated + qty,
+                        updated_at=utc_now(),
+                    )
+                    .execution_options(synchronize_session=False)
+                )
+                res = session.exec(upd)
+                if res.rowcount != 1:
+                    raise InsufficientStockError(
+                        f"Concurrent allocation conflict at location_id={from_location_id} "
+                        f"for item_id={item_id} lot='{norm_lot}'"
+                    )
+                session.expire(source)
 
             elif movement_type == MovementType.PICK:
                 if qty <= 0:
@@ -228,6 +323,7 @@ def record_movement(
                     location_id=from_location_id,
                     item_id=item_id,
                     lot_no=norm_lot,
+                    for_update=True,
                 )
                 if source is None or source.qty_allocated < qty or source.qty_on_hand < qty:
                     allocated = 0 if source is None else source.qty_allocated
@@ -264,6 +360,7 @@ def record_movement(
                     location_id=from_location_id,
                     item_id=item_id,
                     lot_no=norm_lot,
+                    for_update=True,
                 )
                 if source is None or source.qty_on_hand < qty:
                     on_hand = 0 if source is None else source.qty_on_hand
@@ -307,6 +404,7 @@ def record_movement(
                             location_id=to_location_id,
                             item_id=item_id,
                             lot_no=norm_lot,
+                            for_update=True,
                         )
                         if source is None or source.available_qty < delta:
                             available = 0 if source is None else source.available_qty
@@ -326,6 +424,7 @@ def record_movement(
                         location_id=from_location_id,
                         item_id=item_id,
                         lot_no=norm_lot,
+                        for_update=True,
                     )
                     if source is None or source.available_qty < delta:
                         available = 0 if source is None else source.available_qty
@@ -364,6 +463,116 @@ def record_movement(
         if commit:
             session.rollback()
         raise
+
+
+def transfer_stock(
+    session: Session,
+    *,
+    item_id: int,
+    lot_no: str,
+    from_loc: Union[str, int, Location],
+    to_loc: Union[str, int, Location],
+    qty: int,
+    operator_id: str,
+    note: Optional[str] = None,
+) -> StockMovement:
+    if qty <= 0:
+        raise WMSDomainError("Transfer qty must be positive")
+
+    item = _require_entity(session, Item, item_id, "Item")
+    source_location = _resolve_location(session, from_loc)
+    target_location = _resolve_location(session, to_loc)
+
+    if source_location.location_type != LocationType.STORAGE:
+        raise InvalidLocationTypeError(
+            f"Source location '{source_location.code}' has type "
+            f"{source_location.location_type.value}; expected STORAGE"
+        )
+    if target_location.location_type != LocationType.STORAGE:
+        raise InvalidLocationTypeError(
+            f"Target location '{target_location.code}' has type "
+            f"{target_location.location_type.value}; expected STORAGE"
+        )
+    if not source_location.is_active:
+        raise InvalidLocationTypeError(f"Source location '{source_location.code}' is inactive")
+    if not target_location.is_active:
+        raise InvalidLocationTypeError(f"Target location '{target_location.code}' is inactive")
+    if source_location.id == target_location.id:
+        raise WMSDomainError("Source and destination STORAGE bins must differ")
+
+    if not check_bin_capacity(session, target_location, item, qty):
+        raise CapacityExceededError(
+            f"Target bin '{target_location.code}' lacks capacity for "
+            f"item '{item.sku}' qty={qty}"
+        )
+
+    assert source_location.id is not None and target_location.id is not None
+    return record_movement(
+        session,
+        movement_type=MovementType.TRANSFER,
+        item_id=item_id,
+        qty=qty,
+        lot_no=lot_no,
+        from_location_id=source_location.id,
+        to_location_id=target_location.id,
+        reference_doc=f"TRF-{source_location.code}->{target_location.code}",
+        operator_id=operator_id,
+        note=note,
+        commit=True,
+    )
+
+
+def adjust_stock(
+    session: Session,
+    *,
+    item_id: int,
+    lot_no: str,
+    location_code: str,
+    delta_qty: int,
+    reason_code: str,
+    operator_id: str,
+    expiry_date: Optional[date] = None,
+    note: Optional[str] = None,
+) -> StockMovement:
+    cleaned_reason = (reason_code or "").strip()
+    if not cleaned_reason:
+        raise WMSDomainError("reason_code is required for stock adjustment")
+    if delta_qty == 0:
+        raise WMSDomainError("delta_qty cannot be zero")
+
+    _require_entity(session, Item, item_id, "Item")
+    location = _resolve_location(session, location_code)
+    assert location.id is not None
+
+    if delta_qty > 0:
+        return record_movement(
+            session,
+            movement_type=MovementType.ADJUSTMENT,
+            item_id=item_id,
+            qty=delta_qty,
+            lot_no=lot_no,
+            from_location_id=None,
+            to_location_id=location.id,
+            expiry_date=expiry_date,
+            reference_doc=cleaned_reason,
+            operator_id=operator_id,
+            note=note or f"Adjustment ({cleaned_reason})",
+            commit=True,
+        )
+
+    return record_movement(
+        session,
+        movement_type=MovementType.ADJUSTMENT,
+        item_id=item_id,
+        qty=abs(delta_qty),
+        lot_no=lot_no,
+        from_location_id=location.id,
+        to_location_id=None,
+        reference_doc=cleaned_reason,
+        operator_id=operator_id,
+        note=note or f"Adjustment ({cleaned_reason})",
+        commit=True,
+    )
 
 
 def reconcile_ledger(

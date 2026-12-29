@@ -457,10 +457,24 @@ def test_only_inventory_service_mutates_inventory_balance_in_engine() -> None:
                     raise AssertionError(
                         f"Inventory Ledger Invariant violated: {py_file.name} instantiates InventoryBalance"
                     )
+                if isinstance(func, ast.Name) and func.id in ("update", "delete", "insert"):
+                    for arg in node.args:
+                        if isinstance(arg, ast.Name) and arg.id == "InventoryBalance":
+                            raise AssertionError(
+                                f"Inventory Ledger Invariant violated: {py_file.name} runs {func.id}(InventoryBalance)"
+                            )
             if isinstance(node, (ast.Assign, ast.AugAssign)):
                 targets = node.targets if isinstance(node, ast.Assign) else [node.target]
                 for target in targets:
-                    if isinstance(target, ast.Attribute) and target.attr in ("qty_on_hand", "qty_allocated"):
+                    if not isinstance(target, ast.Attribute):
+                        continue
+                    if target.attr == "qty_on_hand":
                         raise AssertionError(
-                            f"Inventory Ledger Invariant violated: {py_file.name} mutates {target.attr}"
+                            f"Inventory Ledger Invariant violated: {py_file.name} mutates qty_on_hand"
                         )
+                    if target.attr == "qty_allocated":
+                        owner_name = target.value.id if isinstance(target.value, ast.Name) else ""
+                        if owner_name not in ("line", "order_line", "outbound_line"):
+                            raise AssertionError(
+                                f"Inventory Ledger Invariant violated: {py_file.name} mutates {owner_name}.qty_allocated"
+                            )

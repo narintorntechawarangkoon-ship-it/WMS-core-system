@@ -271,7 +271,7 @@ def test_orders_tasks_movements_and_status_enum(session: Session) -> None:
     ).first()
     assert item is not None and rcv_loc is not None and stg_loc is not None
 
-    expected_statuses = {"DRAFT", "OPEN", "ALLOCATED", "PICKED", "DISPATCHED", "CANCELLED"}
+    expected_statuses = {"DRAFT", "OPEN", "ALLOCATED", "PICKED", "DISPATCHED", "BACKORDER", "CANCELLED"}
     assert {s.value for s in OrderStatus} == expected_statuses
 
     inbound = InboundOrder(order_no="PO-2026-0001", supplier_name="Fresh Dairy Co", status=OrderStatus.OPEN)

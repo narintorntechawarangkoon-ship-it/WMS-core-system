@@ -16,26 +16,34 @@ def get_database_url(database_url: Optional[str] = None) -> str:
     return database_url or os.getenv("DATABASE_URL", DEFAULT_DATABASE_URL)
 
 
-def _enable_sqlite_foreign_keys(dbapi_connection: Any, _connection_record: Any) -> None:
-    cursor = dbapi_connection.cursor()
-    cursor.execute("PRAGMA foreign_keys=ON")
-    cursor.close()
+def _configure_sqlite_connection(is_memory: bool):
+    def _on_connect(dbapi_connection: Any, _connection_record: Any) -> None:
+        cursor = dbapi_connection.cursor()
+        cursor.execute("PRAGMA foreign_keys=ON")
+        cursor.execute("PRAGMA busy_timeout=5000")
+        if not is_memory:
+            cursor.execute("PRAGMA journal_mode=WAL")
+        cursor.close()
+
+    return _on_connect
 
 
 def create_db_engine(database_url: Optional[str] = None, echo: bool = False) -> Engine:
     url = get_database_url(database_url)
     kwargs: dict[str, Any] = {"echo": echo}
+    is_sqlite = url.startswith("sqlite")
+    is_memory = url in ("sqlite://", "sqlite:///:memory:")
 
-    if url.startswith("sqlite"):
-        kwargs["connect_args"] = {"check_same_thread": False}
-        if url in ("sqlite://", "sqlite:///:memory:"):
+    if is_sqlite:
+        kwargs["connect_args"] = {"check_same_thread": False, "timeout": 30}
+        if is_memory:
             kwargs["poolclass"] = StaticPool
     else:
         kwargs["pool_pre_ping"] = True
 
     db_engine = create_engine(url, **kwargs)
-    if url.startswith("sqlite"):
-        event.listen(db_engine, "connect", _enable_sqlite_foreign_keys)
+    if is_sqlite:
+        event.listen(db_engine, "connect", _configure_sqlite_connection(is_memory))
     return db_engine
 
 

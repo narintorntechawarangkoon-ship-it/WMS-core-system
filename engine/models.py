@@ -34,6 +34,7 @@ class OrderStatus(str, Enum):
     ALLOCATED = "ALLOCATED"
     PICKED = "PICKED"
     DISPATCHED = "DISPATCHED"
+    BACKORDER = "BACKORDER"
     CANCELLED = "CANCELLED"
 
 

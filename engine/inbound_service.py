@@ -1,9 +1,8 @@
 from __future__ import annotations
 
-from collections import defaultdict
 from dataclasses import dataclass
 from datetime import date
-from typing import Dict, Mapping, Optional, Sequence, Tuple
+from typing import Mapping, Optional, Sequence
 from uuid import uuid4
 
 from sqlmodel import Session, select
@@ -15,11 +14,14 @@ from engine.exceptions import (
     InvalidStateTransitionError,
     WMSDomainError,
 )
-from engine.inventory_service import record_movement
+from engine.inventory_service import (
+    check_bin_capacity,
+    compute_used_capacity_by_location,
+    record_movement,
+)
 from engine.models import (
     InboundOrder,
     InboundOrderLine,
-    InventoryBalance,
     Item,
     Location,
     LocationType,
@@ -31,8 +33,6 @@ from engine.models import (
     WarehouseTask,
     utc_now,
 )
-
-CAPACITY_EPSILON = 1e-9
 
 
 @dataclass(frozen=True)
@@ -51,53 +51,6 @@ class PutawayResult:
 def _normalize_lot_no(lot_no: Optional[str]) -> str:
     cleaned = (lot_no or "DEFAULT").strip()
     return cleaned if cleaned else "DEFAULT"
-
-
-def _compute_used_capacity_by_location(
-    session: Session,
-    location_ids: Optional[Sequence[int]] = None,
-) -> Dict[int, Tuple[float, float]]:
-    stmt = (
-        select(
-            InventoryBalance.location_id,
-            InventoryBalance.qty_on_hand,
-            Item.unit_weight_kg,
-            Item.unit_volume_m3,
-        )
-        .join(Item, InventoryBalance.item_id == Item.id)
-        .where(InventoryBalance.qty_on_hand > 0)
-    )
-    if location_ids is not None:
-        if not location_ids:
-            return {}
-        stmt = stmt.where(InventoryBalance.location_id.in_(location_ids))
-
-    usage: Dict[int, list[float]] = defaultdict(lambda: [0.0, 0.0])
-    for loc_id, qty_on_hand, unit_w, unit_v in session.exec(stmt).all():
-        usage[loc_id][0] += qty_on_hand * unit_w
-        usage[loc_id][1] += qty_on_hand * unit_v
-    return {loc_id: (vals[0], vals[1]) for loc_id, vals in usage.items()}
-
-
-def _check_bin_capacity(
-    session: Session,
-    location: Location,
-    item: Item,
-    qty: int,
-    usage_map: Optional[Dict[int, Tuple[float, float]]] = None,
-) -> bool:
-    assert location.id is not None
-    if usage_map is None:
-        usage_map = _compute_used_capacity_by_location(session, [location.id])
-    used_weight, used_volume = usage_map.get(location.id, (0.0, 0.0))
-    remaining_weight = location.max_weight_kg - used_weight
-    remaining_volume = location.max_volume_m3 - used_volume
-    needed_weight = qty * item.unit_weight_kg
-    needed_volume = qty * item.unit_volume_m3
-    return (
-        remaining_weight + CAPACITY_EPSILON >= needed_weight
-        and remaining_volume + CAPACITY_EPSILON >= needed_volume
-    )
 
 
 def create_inbound_order(
@@ -192,10 +145,10 @@ def suggest_putaway_bin(
         raise CapacityExceededError("No active STORAGE locations available for putaway")
 
     loc_ids = [loc.id for loc in candidates if loc.id is not None]
-    usage_map = _compute_used_capacity_by_location(session, loc_ids)
+    usage_map = compute_used_capacity_by_location(session, loc_ids)
 
     for loc in candidates:
-        if _check_bin_capacity(session, loc, item, qty, usage_map=usage_map):
+        if check_bin_capacity(session, loc, item, qty, usage_map=usage_map):
             return loc
 
     needed_weight = qty * item.unit_weight_kg
@@ -382,7 +335,7 @@ def confirm_putaway(
             if item is None:
                 raise EntityNotFoundError(f"Item id={task.item_id} not found")
 
-            if not _check_bin_capacity(session, target_loc, item, move_qty):
+            if not check_bin_capacity(session, target_loc, item, move_qty):
                 raise CapacityExceededError(
                     f"Target bin '{target_location_code}' lacks capacity for "
                     f"item '{item.sku}' qty={move_qty}"
