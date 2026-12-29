@@ -1,0 +1,42 @@
+--- a/engine/models.py
++++ b/engine/models.py
+@@ -45,2 +45,9 @@
+     CYCLE_COUNT = "CYCLE_COUNT"
++
++
++class TaskStatus(str, Enum):
++    OPEN = "OPEN"
++    IN_PROGRESS = "IN_PROGRESS"
++    COMPLETED = "COMPLETED"
++    CANCELLED = "CANCELLED"
+ 
+@@ -227,3 +234,3 @@
+     task_type: TaskType = Field(index=True)
+-    status: OrderStatus = Field(default=OrderStatus.OPEN, index=True)
++    status: TaskStatus = Field(default=TaskStatus.OPEN, index=True)
+     item_id: int = Field(foreign_key="items.id", index=True)
+--- a/docs/DATABASE_SCHEMA.md
++++ b/docs/DATABASE_SCHEMA.md
+@@ -145,4 +145,5 @@
+ | `MovementType` | `RECEIVE`, `PUTAWAY`, `TRANSFER`, `ALLOCATE`, `PICK`, `DISPATCH`, `ADJUSTMENT` | `stock_movements.movement_type` |
+-| `OrderStatus` | `DRAFT`, `OPEN`, `ALLOCATED`, `PICKED`, `DISPATCHED`, `CANCELLED` | `inbound_orders.status`, `outbound_orders.status`, `warehouse_tasks.status` |
++| `OrderStatus` | `DRAFT`, `OPEN`, `ALLOCATED`, `PICKED`, `DISPATCHED`, `CANCELLED` | `inbound_orders.status`, `outbound_orders.status` |
+ | `TaskType` | `RECEIVE`, `PUTAWAY`, `PICK`, `TRANSFER`, `CYCLE_COUNT` | `warehouse_tasks.task_type` |
++| `TaskStatus` | `OPEN`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED` | `warehouse_tasks.status` |
+ 
+@@ -228,3 +229,3 @@
+ - **`outbound_order_lines` (`OutboundOrderLine`):** `outbound_order_id` (`FK`), `item_id` (`FK`), `qty_ordered` (`CHECK > 0`), `qty_allocated` (`CHECK >= 0 AND <= qty_ordered`), `qty_picked` (`CHECK >= 0 AND <= qty_allocated`).
+-- **`warehouse_tasks` (`WarehouseTask`):** `task_no` (`UNIQUE`), `task_type` (`TaskType`), `status` (`OrderStatus`), `item_id` (`FK`), `lot_no`, `from_location_id` (`FK`), `to_location_id` (`FK`), `qty_expected` (`CHECK > 0`), `qty_completed` (`CHECK >= 0 AND <= qty_expected`), `inbound_order_id` (`FK`), `outbound_order_id` (`FK`), `operator_id`, `created_at`, `updated_at`.
++- **`warehouse_tasks` (`WarehouseTask`):** `task_no` (`UNIQUE`), `task_type` (`TaskType`), `status` (`TaskStatus`: `OPEN`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`), `item_id` (`FK`), `lot_no`, `from_location_id` (`FK`), `to_location_id` (`FK`), `qty_expected` (`CHECK > 0`), `qty_completed` (`CHECK >= 0 AND <= qty_expected`), `inbound_order_id` (`FK`), `outbound_order_id` (`FK`), `operator_id`, `created_at`, `updated_at`.
+ 
+--- a/tests/test_phase1_foundation.py
++++ b/tests/test_phase1_foundation.py
+@@ -25,2 +25,3 @@
+     StockMovement,
++    TaskStatus,
+     TaskType,
+@@ -307,3 +308,3 @@
+         task_type=TaskType.PUTAWAY,
+-        status=OrderStatus.OPEN,
++        status=TaskStatus.OPEN,
+         item_id=item.id,

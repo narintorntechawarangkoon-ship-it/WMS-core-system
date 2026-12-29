@@ -1,3 +1,5 @@
 # Project Memory & ADR Index
 
+- 2026-12-29 — [ADR-001: WMS Core Architecture: Single-Writer Atomic Inventory Ledger and TaskStatus](./2026-12-29/20261229_project-memory.md)
+
 *(Record Architecture Decision Records under `YYYY-MM-DD/YYYYMMDD_project-memory.md` and link them here.)*

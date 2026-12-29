@@ -15,3 +15,12 @@
 
 ### Summary
 พัฒนา engine/database.py (SQLite+PostgreSQL), engine/models.py (9 ตาราง + Unique/CHECK constraints + available_qty), engine/seed.py (idempotent 24 locations + 10 SKUs), อัปเดต docs/DATABASE_SCHEMA.md, ทดสอบ pytest -v ผ่าน 10/10 (100%) และ push ขึ้น origin/main
+
+---
+
+## Topic: Phase 2 Inbound Receiving & Directed Putaway Engine
+- **Primary Intake:** `[👑 @lead]`
+- **Test Status:** No tests executed in this turn
+
+### Summary
+พัฒนา engine/exceptions.py, engine/inventory_service.py (atomic record_movement + reconcile_ledger), engine/inbound_service.py (create_inbound_order, receive_goods, suggest_putaway_bin, confirm_putaway), เพิ่ม TaskStatus.COMPLETED และ pytest.ini, ทดสอบ pytest -v ผ่าน 20/20 (100%) และ push ขึ้น origin/main

@@ -23,6 +23,7 @@ from engine.models import (
     OutboundOrder,
     OutboundOrderLine,
     StockMovement,
+    TaskStatus,
     TaskType,
     WarehouseTask,
 )
@@ -305,7 +306,7 @@ def test_orders_tasks_movements_and_status_enum(session: Session) -> None:
     task = WarehouseTask(
         task_no="TSK-2026-0001",
         task_type=TaskType.PUTAWAY,
-        status=OrderStatus.OPEN,
+        status=TaskStatus.OPEN,
         item_id=item.id,
         lot_no="LOT-IN-01",
         from_location_id=rcv_loc.id,

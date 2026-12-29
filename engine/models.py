@@ -45,6 +45,13 @@ class TaskType(str, Enum):
     CYCLE_COUNT = "CYCLE_COUNT"
 
 
+class TaskStatus(str, Enum):
+    OPEN = "OPEN"
+    IN_PROGRESS = "IN_PROGRESS"
+    COMPLETED = "COMPLETED"
+    CANCELLED = "CANCELLED"
+
+
 class Item(SQLModel, table=True):
     __tablename__ = "items"
     __table_args__ = (
@@ -225,7 +232,7 @@ class WarehouseTask(SQLModel, table=True):
     id: Optional[int] = Field(default=None, primary_key=True)
     task_no: str = Field(index=True, unique=True, max_length=64)
     task_type: TaskType = Field(index=True)
-    status: OrderStatus = Field(default=OrderStatus.OPEN, index=True)
+    status: TaskStatus = Field(default=TaskStatus.OPEN, index=True)
     item_id: int = Field(foreign_key="items.id", index=True)
     lot_no: Optional[str] = Field(default=None, max_length=64)
     from_location_id: Optional[int] = Field(default=None, foreign_key="locations.id", index=True)
