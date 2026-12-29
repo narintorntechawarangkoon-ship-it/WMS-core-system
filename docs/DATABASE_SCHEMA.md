@@ -146,6 +146,7 @@ erDiagram
 | `OrderStatus` | `DRAFT`, `OPEN`, `ALLOCATED`, `PICKED`, `DISPATCHED`, `BACKORDER`, `CANCELLED` | `inbound_orders.status`, `outbound_orders.status` |
 | `TaskType` | `RECEIVE`, `PUTAWAY`, `PICK`, `TRANSFER`, `CYCLE_COUNT` | `warehouse_tasks.task_type` |
 | `TaskStatus` | `OPEN`, `IN_PROGRESS`, `COMPLETED`, `SHORT_PICKED`, `CANCELLED` | `warehouse_tasks.status` |
+| `CycleCountStatus` | `OPEN`, `PENDING_APPROVAL`, `COMPLETED`, `CANCELLED` | `cycle_count_tasks.status` |
 
 ---
 
@@ -227,7 +228,8 @@ Immutable audit log of every stock mutation. Historical rows are never updated o
 - **`inbound_order_lines` (`InboundOrderLine`):** `inbound_order_id` (`FK`), `item_id` (`FK`), `lot_no`, `expiry_date`, `qty_expected` (`CHECK > 0`), `qty_received` (`CHECK >= 0`).
 - **`outbound_orders` (`OutboundOrder`):** `order_no` (`UNIQUE`), `customer_name`, `status` (`OrderStatus`: `DRAFT -> OPEN -> ALLOCATED -> PICKED -> DISPATCHED` or `CANCELLED`), `priority`, `note`, `created_at`, `updated_at`.
 - **`outbound_order_lines` (`OutboundOrderLine`):** `outbound_order_id` (`FK`), `item_id` (`FK`), `qty_ordered` (`CHECK > 0`), `qty_allocated` (`CHECK >= 0 AND <= qty_ordered`), `qty_picked` (`CHECK >= 0 AND <= qty_allocated`).
-- **`warehouse_tasks` (`WarehouseTask`):** `task_no` (`UNIQUE`), `task_type` (`TaskType`), `status` (`TaskStatus`: `OPEN`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`), `item_id` (`FK`), `lot_no`, `from_location_id` (`FK`), `to_location_id` (`FK`), `qty_expected` (`CHECK > 0`), `qty_completed` (`CHECK >= 0 AND <= qty_expected`), `inbound_order_id` (`FK`), `outbound_order_id` (`FK`), `operator_id`, `created_at`, `updated_at`.
+- **`warehouse_tasks` (`WarehouseTask`):** `task_no` (`UNIQUE`), `task_type` (`TaskType`), `status` (`TaskStatus`: `OPEN`, `IN_PROGRESS`, `COMPLETED`, `SHORT_PICKED`, `CANCELLED`), `item_id` (`FK`), `lot_no`, `from_location_id` (`FK`), `to_location_id` (`FK`), `qty_expected` (`CHECK > 0`), `qty_completed` (`CHECK >= 0 AND <= qty_expected`), `inbound_order_id` (`FK`), `outbound_order_id` (`FK`), `operator_id`, `created_at`, `updated_at`.
+- **`cycle_count_tasks` (`CycleCountTask`):** `count_no` (`UNIQUE`), `location_id` (`FK`), `item_id` (`FK`), `lot_no`, `status` (`CycleCountStatus`: `OPEN`, `PENDING_APPROVAL`, `COMPLETED`, `CANCELLED`), `system_qty` (`CHECK >= 0`, hidden from blind API DTOs), `counted_qty` (`NULLABLE`, `CHECK >= 0`), `variance`, `operator_id`, `supervisor_id`, `note`, `approved_at`, `created_at`, `updated_at`.
 
 ---
 

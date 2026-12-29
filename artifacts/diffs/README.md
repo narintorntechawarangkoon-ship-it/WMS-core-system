@@ -1,5 +1,7 @@
 # Unified Diffs Index (`-U1`)
 
+- 2026-12-29 — [Diff: `phase5_cycle_count_api_ui` (2 file(s), 54 lines, backup `20261229T085745344169Z_phase5_cycle_count_api_ui`)](./2026-12-29/phase5_cycle_count_api_ui.diff)
+
 - 2026-12-29 — [Diff: `phase4_outbound_execution` (3 file(s), 70 lines, backup `20261229T085352545068Z_phase4_outbound_picking_dispatch`)](./2026-12-29/phase4_outbound_execution.diff)
 
 - 2026-12-29 — [Diff: `phase3_inventory_fefo` (6 file(s), 418 lines, backup `20261229T083653924557Z_phase3_inventory_fefo_allocation`)](./2026-12-29/phase3_inventory_fefo.diff)

@@ -55,6 +55,13 @@ class TaskStatus(str, Enum):
     CANCELLED = "CANCELLED"
 
 
+class CycleCountStatus(str, Enum):
+    OPEN = "OPEN"
+    PENDING_APPROVAL = "PENDING_APPROVAL"
+    COMPLETED = "COMPLETED"
+    CANCELLED = "CANCELLED"
+
+
 class Item(SQLModel, table=True):
     __tablename__ = "items"
     __table_args__ = (
@@ -257,3 +264,31 @@ class WarehouseTask(SQLModel, table=True):
     )
     inbound_order: Optional[InboundOrder] = Relationship(back_populates="tasks")
     outbound_order: Optional[OutboundOrder] = Relationship(back_populates="tasks")
+
+
+class CycleCountTask(SQLModel, table=True):
+    __tablename__ = "cycle_count_tasks"
+    __table_args__ = (
+        CheckConstraint("system_qty >= 0", name="ck_cc_system_qty_non_negative"),
+        CheckConstraint("counted_qty IS NULL OR counted_qty >= 0", name="ck_cc_counted_qty_non_negative"),
+    )
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    count_no: str = Field(index=True, unique=True, max_length=64)
+    location_id: int = Field(foreign_key="locations.id", index=True)
+    item_id: int = Field(foreign_key="items.id", index=True)
+    lot_no: str = Field(default="DEFAULT", index=True, max_length=64)
+    status: CycleCountStatus = Field(default=CycleCountStatus.OPEN, index=True)
+    system_qty: int = Field(default=0, ge=0)
+    counted_qty: Optional[int] = Field(default=None, ge=0)
+    variance: Optional[int] = Field(default=None)
+    operator_id: Optional[str] = Field(default=None, max_length=64)
+    supervisor_id: Optional[str] = Field(default=None, max_length=64)
+    note: Optional[str] = Field(default=None, max_length=500)
+    approved_at: Optional[datetime] = Field(default=None)
+    created_at: datetime = Field(default_factory=utc_now)
+    updated_at: datetime = Field(default_factory=utc_now)
+
+    location: Optional[Location] = Relationship()
+    item: Optional[Item] = Relationship()
+

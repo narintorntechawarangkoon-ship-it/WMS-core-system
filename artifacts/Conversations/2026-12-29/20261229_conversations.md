@@ -42,3 +42,12 @@
 
 ### Summary
 สร้าง engine/outbound_service.py (get_optimized_pick_list, confirm_pick พร้อม Short-Pick + DEALLOCATE + คิว Cycle Count, และ atomic dispatch_order พร้อม State Machine Guard), เพิ่ม TaskStatus.SHORT_PICKED และ MovementType.DEALLOCATE, ทดสอบ pytest -v ผ่าน 29/29 (100%) และ push ขึ้น origin/main
+
+---
+
+## Topic: Phase 5 Blind Cycle Count, REST API, UI, KPI Dashboard & v1.0.0 Release
+- **Primary Intake:** `[👑 @lead]`
+- **Test Status:** No tests executed in this turn
+
+### Summary
+สร้าง engine/cycle_count_service.py (Blind DTO ไม่เปิดเผยยอดระบบ + PENDING_APPROVAL + approve ผ่าน adjust_stock), engine/kpi_service.py (Accuracy/Space/Fill Rate/Near-Expiry 30d), api/main.py (FastAPI ครบวงจร + 400/404/409), ui/app.py (Streamlit 5 แท็บ), README.md, ทดสอบ pytest -v ผ่าน 32/32 (100%), ติด tag v1.0.0 และ push origin main --tags

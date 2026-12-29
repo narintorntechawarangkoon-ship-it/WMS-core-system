@@ -1,0 +1,54 @@
+--- a/engine/models.py
++++ b/engine/models.py
+@@ -54,2 +54,9 @@
+     SHORT_PICKED = "SHORT_PICKED"
++    CANCELLED = "CANCELLED"
++
++
++class CycleCountStatus(str, Enum):
++    OPEN = "OPEN"
++    PENDING_APPROVAL = "PENDING_APPROVAL"
++    COMPLETED = "COMPLETED"
+     CANCELLED = "CANCELLED"
+@@ -259 +266,29 @@
+     outbound_order: Optional[OutboundOrder] = Relationship(back_populates="tasks")
++
++
++class CycleCountTask(SQLModel, table=True):
++    __tablename__ = "cycle_count_tasks"
++    __table_args__ = (
++        CheckConstraint("system_qty >= 0", name="ck_cc_system_qty_non_negative"),
++        CheckConstraint("counted_qty IS NULL OR counted_qty >= 0", name="ck_cc_counted_qty_non_negative"),
++    )
++
++    id: Optional[int] = Field(default=None, primary_key=True)
++    count_no: str = Field(index=True, unique=True, max_length=64)
++    location_id: int = Field(foreign_key="locations.id", index=True)
++    item_id: int = Field(foreign_key="items.id", index=True)
++    lot_no: str = Field(default="DEFAULT", index=True, max_length=64)
++    status: CycleCountStatus = Field(default=CycleCountStatus.OPEN, index=True)
++    system_qty: int = Field(default=0, ge=0)
++    counted_qty: Optional[int] = Field(default=None, ge=0)
++    variance: Optional[int] = Field(default=None)
++    operator_id: Optional[str] = Field(default=None, max_length=64)
++    supervisor_id: Optional[str] = Field(default=None, max_length=64)
++    note: Optional[str] = Field(default=None, max_length=500)
++    approved_at: Optional[datetime] = Field(default=None)
++    created_at: datetime = Field(default_factory=utc_now)
++    updated_at: datetime = Field(default_factory=utc_now)
++
++    location: Optional[Location] = Relationship()
++    item: Optional[Item] = Relationship()
++
+--- a/docs/DATABASE_SCHEMA.md
++++ b/docs/DATABASE_SCHEMA.md
+@@ -148,2 +148,3 @@
+ | `TaskStatus` | `OPEN`, `IN_PROGRESS`, `COMPLETED`, `SHORT_PICKED`, `CANCELLED` | `warehouse_tasks.status` |
++| `CycleCountStatus` | `OPEN`, `PENDING_APPROVAL`, `COMPLETED`, `CANCELLED` | `cycle_count_tasks.status` |
+ 
+@@ -229,3 +230,4 @@
+ - **`outbound_order_lines` (`OutboundOrderLine`):** `outbound_order_id` (`FK`), `item_id` (`FK`), `qty_ordered` (`CHECK > 0`), `qty_allocated` (`CHECK >= 0 AND <= qty_ordered`), `qty_picked` (`CHECK >= 0 AND <= qty_allocated`).
+-- **`warehouse_tasks` (`WarehouseTask`):** `task_no` (`UNIQUE`), `task_type` (`TaskType`), `status` (`TaskStatus`: `OPEN`, `IN_PROGRESS`, `COMPLETED`, `CANCELLED`), `item_id` (`FK`), `lot_no`, `from_location_id` (`FK`), `to_location_id` (`FK`), `qty_expected` (`CHECK > 0`), `qty_completed` (`CHECK >= 0 AND <= qty_expected`), `inbound_order_id` (`FK`), `outbound_order_id` (`FK`), `operator_id`, `created_at`, `updated_at`.
++- **`warehouse_tasks` (`WarehouseTask`):** `task_no` (`UNIQUE`), `task_type` (`TaskType`), `status` (`TaskStatus`: `OPEN`, `IN_PROGRESS`, `COMPLETED`, `SHORT_PICKED`, `CANCELLED`), `item_id` (`FK`), `lot_no`, `from_location_id` (`FK`), `to_location_id` (`FK`), `qty_expected` (`CHECK > 0`), `qty_completed` (`CHECK >= 0 AND <= qty_expected`), `inbound_order_id` (`FK`), `outbound_order_id` (`FK`), `operator_id`, `created_at`, `updated_at`.
++- **`cycle_count_tasks` (`CycleCountTask`):** `count_no` (`UNIQUE`), `location_id` (`FK`), `item_id` (`FK`), `lot_no`, `status` (`CycleCountStatus`: `OPEN`, `PENDING_APPROVAL`, `COMPLETED`, `CANCELLED`), `system_qty` (`CHECK >= 0`, hidden from blind API DTOs), `counted_qty` (`NULLABLE`, `CHECK >= 0`), `variance`, `operator_id`, `supervisor_id`, `note`, `approved_at`, `created_at`, `updated_at`.
+ 

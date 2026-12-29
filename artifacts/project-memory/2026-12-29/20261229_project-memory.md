@@ -14,3 +14,8 @@
 - **Status:** Accepted
 - **Context:** Phase 4 implements pick-path ordering, short-pick exception handling, and atomic order dispatch while preserving Inventory Ledger Invariant and Outbound Order State Machine integrity.
 - **Decision:** Add TaskStatus.SHORT_PICKED and MovementType.DEALLOCATE (handled atomically in inventory_service.record_movement and neutral to physical qty_on_hand in reconcile_ledger); reuse WarehouseTask(TaskType.CYCLE_COUNT) to queue discrepancy audits automatically on short-pick.
+
+## ADR-004: Blind Cycle Count Security DTO, Real-Time KPI Engine, FastAPI REST & Streamlit UI (v1.0.0)
+- **Status:** Accepted
+- **Context:** Phase 5 completes the WMS MVP with Blind Cycle Count, live warehouse KPIs, REST endpoints, and a 5-tab Streamlit UI while preserving strict layer isolation and Inventory Ledger Invariant.
+- **Decision:** Add dedicated CycleCountTask table and CycleCountStatus enum (OPEN, PENDING_APPROVAL, COMPLETED, CANCELLED); enforce zero system_qty/qty_on_hand exposure via BlindCountTaskView/BlindCountTaskResponse; route all variance adjustments through inventory_service.adjust_stock(); decouple ui/app.py from engine/ via FastAPI REST endpoints with structured 400/404/409 error handlers.
