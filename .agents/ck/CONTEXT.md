@@ -1,6 +1,6 @@
 # Durable Context Checkpoints (Rolling 15 Snapshots)
 
-- **Last Updated:** 2026-12-29T07:53:08.637371Z
+- **Last Updated:** 2026-12-29T08:10:44.428729Z
 - **Architecture:** Rolling FIFO Ring Buffer (max 15 checkpoints)
 - **Active Pointer:** `.agents/ck/context.json` (always reflects $t_0$)
 - **History:** `.agents/ck/history/` (O(1) context rollback)
@@ -11,4 +11,5 @@
 
 | Checkpoint | Time (UTC) | Active Objective | Files | Status |
 |---|---|---|---|---|
-| **$t_0$ (Current)** | `07:53:08.637371Z` | Phase 0 WMS Core System Initialization | - | COMPLETED |
+| **$t_0$ (Current)** | `08:10:44.428729Z` | Phase 1 Foundation, Database Schema & Seed Data | - | COMPLETED |
+| **$t_{-1}$** | `07:53:08.637371Z` | Phase 0 WMS Core System Initialization | - | COMPLETED |

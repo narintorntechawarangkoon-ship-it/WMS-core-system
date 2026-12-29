@@ -33,7 +33,7 @@ Add, reorder, or remove tasks as your roadmap evolves:
 
 ## 3. Domain Constraints & Never Cut List
 - **Domain Constraints (Hard Don'ts):** `Inventory Ledger Invariant (mutate inventory_balances only via engine/inventory_service.py with atomic stock_movements), Non-Negative Stock Rule (qty_on_hand/qty_allocated/available_qty >= 0), engine/ pure-Python isolation (no FastAPI/Streamlit imports), Strict Test Gate (pytest -v 100% pass)`
-- **High-Blast-Radius Modules:** `engine/inventory_service.py, engine/models.py, engine/db.py, api/main.py`
+- **High-Blast-Radius Modules:** `engine/inventory_service.py, engine/models.py, engine/database.py, api/main.py`
 - **Never Cut List:** `Transactional inventory locks, immutable stock_movements ledger, Non-Negative Stock guards, engine/ isolation, pytest -v gate`
 
 ## 4. Authoritative Verification Commands

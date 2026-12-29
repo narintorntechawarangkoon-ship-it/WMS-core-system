@@ -1,0 +1,287 @@
+--- a/.agents/rules/coding-and-safety.md
++++ b/.agents/rules/coding-and-safety.md
+@@ -5,3 +5,3 @@
+ ## 1. Blast-Radius Governance
+-- **High-Blast-Radius Modules:** `engine/inventory_service.py, engine/models.py, engine/db.py, api/main.py`
++- **High-Blast-Radius Modules:** `engine/inventory_service.py, engine/models.py, engine/database.py, api/main.py`
+   - *Mandate:* Require explicit impact tracing (`Caller -> Changed Code -> Consumer/Side Effects`), full regression tests, and `/approve` before any modification.
+--- a/.agents/skills/project-tasks/SKILL.md
++++ b/.agents/skills/project-tasks/SKILL.md
+@@ -35,3 +35,3 @@
+ - **Domain Constraints (Hard Don'ts):** `Inventory Ledger Invariant (mutate inventory_balances only via engine/inventory_service.py with atomic stock_movements), Non-Negative Stock Rule (qty_on_hand/qty_allocated/available_qty >= 0), engine/ pure-Python isolation (no FastAPI/Streamlit imports), Strict Test Gate (pytest -v 100% pass)`
+-- **High-Blast-Radius Modules:** `engine/inventory_service.py, engine/models.py, engine/db.py, api/main.py`
++- **High-Blast-Radius Modules:** `engine/inventory_service.py, engine/models.py, engine/database.py, api/main.py`
+ - **Never Cut List:** `Transactional inventory locks, immutable stock_movements ledger, Non-Negative Stock guards, engine/ isolation, pytest -v gate`
+--- a/.agents/ck/context.json
++++ b/.agents/ck/context.json
+@@ -33,3 +33,3 @@
+     "PROTECTED_PATHS": "engine/, api/, ui/, docs/, AGENTS.md, .agents/",
+-    "HIGH_BLAST_RADIUS_MODULES": "engine/inventory_service.py, engine/models.py, engine/db.py, api/main.py",
++    "HIGH_BLAST_RADIUS_MODULES": "engine/inventory_service.py, engine/models.py, engine/database.py, api/main.py",
+     "NAMING_CONVENTIONS": "Python snake_case for vars/functions/modules, PascalCase for SQLModel/Pydantic classes",
+--- a/docs/DATABASE_SCHEMA.md
++++ b/docs/DATABASE_SCHEMA.md
+@@ -2,25 +2,240 @@
+ 
+-> **Status:** Phase 0 Baseline Outline (detailed SQLModel definitions, indexes, and DDL constraints will be finalized and verified in **Phase 1**).
+-> **Database Support:** SQLite (local dev & fast pytest) / PostgreSQL (production via `DATABASE_URL`).
+-
+-## 1. Planned Core Tables
+-
+-| Table | Purpose | Key Constraints / Notes |
++> **Status:** Phase 1 Implemented (`engine/models.py`, `engine/database.py`, `engine/seed.py`)
++> **Database Portability:** SQLite (`sqlite:///./wms.db` default + `PRAGMA foreign_keys=ON`) and PostgreSQL (via `DATABASE_URL` environment variable with `pool_pre_ping=True`).
++
++---
++
++## 1. Entity-Relationship Diagram
++
++```mermaid
++erDiagram
++    ITEMS ||--o{ INVENTORY_BALANCES : "tracked in"
++    LOCATIONS ||--o{ INVENTORY_BALANCES : "stores"
++    ITEMS ||--o{ STOCK_MOVEMENTS : "moved as"
++    LOCATIONS ||--o{ STOCK_MOVEMENTS : "from_location"
++    LOCATIONS ||--o{ STOCK_MOVEMENTS : "to_location"
++    INBOUND_ORDERS ||--o{ INBOUND_ORDER_LINES : "contains"
++    ITEMS ||--o{ INBOUND_ORDER_LINES : "ordered"
++    OUTBOUND_ORDERS ||--o{ OUTBOUND_ORDER_LINES : "contains"
++    ITEMS ||--o{ OUTBOUND_ORDER_LINES : "requested"
++    INBOUND_ORDERS ||--o{ WAREHOUSE_TASKS : "spawns"
++    OUTBOUND_ORDERS ||--o{ WAREHOUSE_TASKS : "spawns"
++    ITEMS ||--o{ WAREHOUSE_TASKS : "targets"
++    LOCATIONS ||--o{ WAREHOUSE_TASKS : "from_location"
++    LOCATIONS ||--o{ WAREHOUSE_TASKS : "to_location"
++
++    ITEMS {
++        int id PK
++        string sku UK
++        string name
++        string barcode UK
++        string uom
++        float unit_weight_kg
++        float unit_volume_m3
++        int shelf_life_days "nullable"
++        datetime created_at
++    }
++
++    LOCATIONS {
++        int id PK
++        string code UK
++        string zone
++        string aisle
++        string rack
++        string level
++        string bin
++        enum location_type
++        float max_weight_kg
++        float max_volume_m3
++        bool is_active
++    }
++
++    INVENTORY_BALANCES {
++        int id PK
++        int location_id FK
++        int item_id FK
++        string lot_no
++        date expiry_date "nullable"
++        int qty_on_hand "CHECK >= 0"
++        int qty_allocated "CHECK >= 0 AND <= qty_on_hand"
++        datetime updated_at
++    }
++
++    STOCK_MOVEMENTS {
++        int id PK
++        enum movement_type
++        int item_id FK
++        string lot_no
++        int from_location_id FK "nullable"
++        int to_location_id FK "nullable"
++        int qty "CHECK != 0"
++        string reference_doc "nullable"
++        string operator_id "nullable"
++        string note "nullable"
++        datetime created_at
++    }
++
++    INBOUND_ORDERS {
++        int id PK
++        string order_no UK
++        string supplier_name
++        enum status
++        date expected_date "nullable"
++        string note "nullable"
++        datetime created_at
++        datetime updated_at
++    }
++
++    INBOUND_ORDER_LINES {
++        int id PK
++        int inbound_order_id FK
++        int item_id FK
++        string lot_no "nullable"
++        date expiry_date "nullable"
++        int qty_expected "CHECK > 0"
++        int qty_received "CHECK >= 0"
++    }
++
++    OUTBOUND_ORDERS {
++        int id PK
++        string order_no UK
++        string customer_name
++        enum status
++        int priority
++        string note "nullable"
++        datetime created_at
++        datetime updated_at
++    }
++
++    OUTBOUND_ORDER_LINES {
++        int id PK
++        int outbound_order_id FK
++        int item_id FK
++        int qty_ordered "CHECK > 0"
++        int qty_allocated "CHECK >= 0 AND <= qty_ordered"
++        int qty_picked "CHECK >= 0 AND <= qty_allocated"
++    }
++
++    WAREHOUSE_TASKS {
++        int id PK
++        string task_no UK
++        enum task_type
++        enum status
++        int item_id FK
++        string lot_no "nullable"
++        int from_location_id FK "nullable"
++        int to_location_id FK "nullable"
++        int qty_expected "CHECK > 0"
++        int qty_completed "CHECK >= 0 AND <= qty_expected"
++        int inbound_order_id FK "nullable"
++        int outbound_order_id FK "nullable"
++        string operator_id "nullable"
++        datetime created_at
++        datetime updated_at
++    }
++```
++
++---
++
++## 2. Shared Enumerations (`engine/models.py`)
++
++| Enum | Allowed Values | Used By |
+ |---|---|---|
+-| `skus` | Master catalog of warehouse items | Unique `sku_code`, `barcode`, unit of measure, active flag |
+-| `locations` | Warehouse zones and storage bins (`RECEIVING`, `STORAGE`, `STAGING`, `QUARANTINE`) | Unique `location_code`, zone type, active flag |
+-| `lots` | Batch / lot tracking with expiration date | Unique `(sku_id, lot_number)`, nullable `expiry_date` for non-perishable items |
+-| `inventory_balances` | Current stock position per `(sku_id, location_id, lot_id)` | **Mutated ONLY by `engine/inventory_service.py`**; `CHECK (qty_on_hand >= 0)`, `CHECK (qty_allocated >= 0)`, `CHECK (qty_allocated <= qty_on_hand)` |
+-| `stock_movements` | Immutable append-only audit ledger of every inventory change | Movement types: `RECEIVE`, `PUTAWAY`, `TRANSFER`, `ALLOCATE`, `DEALLOCATE`, `PICK`, `DISPATCH`, `ADJUST_IN`, `ADJUST_OUT`; written atomically with `inventory_balances` |
+-| `outbound_orders` | Outbound / picking order headers | State machine enum: `DRAFT`, `OPEN`, `ALLOCATED`, `PICKED`, `DISPATCHED` |
+-| `outbound_order_lines` | SKU quantities requested and allocated per outbound order | `CHECK (qty_ordered > 0)`, `CHECK (qty_allocated >= 0)`, `CHECK (qty_picked >= 0)` |
+-| `pick_tasks` | Concrete FEFO pick assignments linking order lines to `(location_id, lot_id)` | Tracks scan confirmation per pick line |
+-| `cycle_count_tasks` | Blind cycle count sessions and per-location/SKU count entries | Hides `expected_qty` during counting; stores `counted_qty`, `variance`, and approval audit fields |
+-
+-## 2. Non-Negotiable Database Invariants
+-1. **Atomic Ledger Coupling:** Every write to `inventory_balances` MUST occur inside the same SQL transaction as its corresponding `stock_movements` insert.
+-2. **Non-Negative Stock Enforcement:** Both application code (`engine/inventory_service.py`) and database `CHECK` constraints enforce:
+-   - `qty_on_hand >= 0`
+-   - `qty_allocated >= 0`
+-   - `available_qty = qty_on_hand - qty_allocated >= 0`
+-3. **Immutability of `stock_movements`:** Ledger records are append-only; corrections are posted as new compensating adjustment movements, never by editing or deleting historical rows.
++| `LocationType` | `RECEIVING`, `STORAGE`, `STAGING`, `DISPATCH`, `DAMAGED` | `locations.location_type` |
++| `MovementType` | `RECEIVE`, `PUTAWAY`, `TRANSFER`, `ALLOCATE`, `PICK`, `DISPATCH`, `ADJUSTMENT` | `stock_movements.movement_type` |
++| `OrderStatus` | `DRAFT`, `OPEN`, `ALLOCATED`, `PICKED`, `DISPATCHED`, `CANCELLED` | `inbound_orders.status`, `outbound_orders.status`, `warehouse_tasks.status` |
++| `TaskType` | `RECEIVE`, `PUTAWAY`, `PICK`, `TRANSFER`, `CYCLE_COUNT` | `warehouse_tasks.task_type` |
++
++---
++
++## 3. Table Specifications & Constraints
++
++### 3.1 `items` (`Item`)
++Master catalog of warehouse SKUs with physical dimensions and optional shelf-life metadata for FEFO expiry calculation.
++
++| Column | Type | Constraints | Notes |
++|---|---|---|---|
++| `id` | `INTEGER` | `PRIMARY KEY` | Auto-increment |
++| `sku` | `VARCHAR(64)` | `UNIQUE`, `INDEX`, `NOT NULL` | Business SKU code (e.g., `SKU-MLK-001`) |
++| `name` | `VARCHAR(255)` | `NOT NULL` | Human-readable item description |
++| `barcode` | `VARCHAR(64)` | `UNIQUE`, `INDEX`, `NOT NULL` | Scannable barcode (EAN-13 / Code128) |
++| `uom` | `VARCHAR(32)` | `NOT NULL`, default `'EA'` | Unit of measure (`BOTTLE`, `CASE`, `BAG`, etc.) |
++| `unit_weight_kg` | `FLOAT` | `CHECK (unit_weight_kg >= 0)` | Weight per unit in kg |
++| `unit_volume_m3` | `FLOAT` | `CHECK (unit_volume_m3 >= 0)` | Volume per unit in cubic meters |
++| `shelf_life_days` | `INTEGER` | `NULLABLE`, `CHECK (shelf_life_days IS NULL OR shelf_life_days > 0)` | Default shelf life in days (`NULL` for non-perishable items) |
++| `created_at` | `DATETIME` | `NOT NULL` | UTC timestamp |
++
++### 3.2 `locations` (`Location`)
++Physical warehouse coordinates and capacity limits.
++
++| Column | Type | Constraints | Notes |
++|---|---|---|---|
++| `id` | `INTEGER` | `PRIMARY KEY` | Auto-increment |
++| `code` | `VARCHAR(64)` | `UNIQUE`, `INDEX`, `NOT NULL` | Hierarchical coordinate (e.g., `A-01-R01-L01-B01`) |
++| `zone` | `VARCHAR(16)` | `INDEX`, `NOT NULL` | Warehouse zone (e.g., `A`) |
++| `aisle` | `VARCHAR(16)` | `NOT NULL` | Aisle code (`00`, `01`, ...) |
++| `rack` | `VARCHAR(16)` | `NOT NULL` | Rack or functional area (`R01`, `RCV`, `STG`, `DSP`, `DMG`) |
++| `level` | `VARCHAR(16)` | `NOT NULL` | Shelf level (`L01`, `L02`, ...) |
++| `bin` | `VARCHAR(16)` | `NOT NULL` | Bin position (`B01`–`B05`) |
++| `location_type` | `LocationType` | `INDEX`, `NOT NULL` | Enum of functional zone type |
++| `max_weight_kg` | `FLOAT` | `CHECK (max_weight_kg >= 0)` | Maximum load capacity in kg |
++| `max_volume_m3` | `FLOAT` | `CHECK (max_volume_m3 >= 0)` | Maximum cubic volume in m³ |
++| `is_active` | `BOOLEAN` | `INDEX`, default `TRUE` | Disables bin without deleting history |
++
++### 3.3 `inventory_balances` (`InventoryBalance`)
++Real-time stock balance per `(location_id, item_id, lot_no)`.
++
++- **Hard Invariant:** Mutated **exclusively** via `engine/inventory_service.py` inside the same database transaction as an immutable `stock_movements` insert.
++- **Unique Constraint:** `uq_inv_location_item_lot` on `(location_id, item_id, lot_no)`.
++- **Database CHECK Constraints (Non-Negative Stock Rule):**
++  - `ck_inv_qty_on_hand_non_negative`: `qty_on_hand >= 0`
++  - `ck_inv_qty_allocated_non_negative`: `qty_allocated >= 0`
++  - `ck_inv_allocated_lte_on_hand`: `qty_allocated <= qty_on_hand`
++- **Computed Property:** `available_qty -> int` returns `qty_on_hand - qty_allocated` (guaranteed `>= 0`).
++
++| Column | Type | Constraints | Notes |
++|---|---|---|---|
++| `id` | `INTEGER` | `PRIMARY KEY` | Auto-increment |
++| `location_id` | `INTEGER` | `FK -> locations.id`, `INDEX`, `NOT NULL` | Storage or dock location |
++| `item_id` | `INTEGER` | `FK -> items.id`, `INDEX`, `NOT NULL` | SKU reference |
++| `lot_no` | `VARCHAR(64)` | `INDEX`, `NOT NULL`, default `'DEFAULT'` | Batch / Lot identifier |
++| `expiry_date` | `DATE` | `INDEX`, `NULLABLE` | Expiration date used by FEFO sorting |
++| `qty_on_hand` | `INTEGER` | `CHECK >= 0`, default `0` | Physical quantity in bin |
++| `qty_allocated` | `INTEGER` | `CHECK >= 0 AND <= qty_on_hand`, default `0` | Quantity reserved for outbound orders |
++| `updated_at` | `DATETIME` | `NOT NULL` | Last ledger update timestamp (UTC) |
++
++### 3.4 `stock_movements` (`StockMovement` — Append-Only Ledger)
++Immutable audit log of every stock mutation. Historical rows are never updated or deleted.
++
++| Column | Type | Constraints | Notes |
++|---|---|---|---|
++| `id` | `INTEGER` | `PRIMARY KEY` | Auto-increment |
++| `movement_type` | `MovementType` | `INDEX`, `NOT NULL` | `RECEIVE`, `PUTAWAY`, `TRANSFER`, `ALLOCATE`, `PICK`, `DISPATCH`, `ADJUSTMENT` |
++| `item_id` | `INTEGER` | `FK -> items.id`, `INDEX`, `NOT NULL` | Moved SKU |
++| `lot_no` | `VARCHAR(64)` | `INDEX`, `NOT NULL`, default `'DEFAULT'` | Lot number |
++| `from_location_id` | `INTEGER` | `FK -> locations.id`, `INDEX`, `NULLABLE` | Source location (`NULL` on `RECEIVE`) |
++| `to_location_id` | `INTEGER` | `FK -> locations.id`, `INDEX`, `NULLABLE` | Destination location (`NULL` on `DISPATCH`) |
++| `qty` | `INTEGER` | `CHECK (qty != 0)`, `NOT NULL` | Movement quantity (non-zero) |
++| `reference_doc` | `VARCHAR(128)` | `INDEX`, `NULLABLE` | PO, SO, Task, or Cycle Count document code |
++| `operator_id` | `VARCHAR(64)` | `NULLABLE` | User/operator executing the movement |
++| `note` | `VARCHAR(500)` | `NULLABLE` | Reason / audit context |
++| `created_at` | `DATETIME` | `INDEX`, `NOT NULL` | Immutable UTC creation timestamp |
++
++### 3.5 Order & Task Tables
++- **`inbound_orders` (`InboundOrder`):** `order_no` (`UNIQUE`), `supplier_name`, `status` (`OrderStatus`), `expected_date`, `note`, `created_at`, `updated_at`.
++- **`inbound_order_lines` (`InboundOrderLine`):** `inbound_order_id` (`FK`), `item_id` (`FK`), `lot_no`, `expiry_date`, `qty_expected` (`CHECK > 0`), `qty_received` (`CHECK >= 0`).
++- **`outbound_orders` (`OutboundOrder`):** `order_no` (`UNIQUE`), `customer_name`, `status` (`OrderStatus`: `DRAFT -> OPEN -> ALLOCATED -> PICKED -> DISPATCHED` or `CANCELLED`), `priority`, `note`, `created_at`, `updated_at`.
++- **`outbound_order_lines` (`OutboundOrderLine`):** `outbound_order_id` (`FK`), `item_id` (`FK`), `qty_ordered` (`CHECK > 0`), `qty_allocated` (`CHECK >= 0 AND <= qty_ordered`), `qty_picked` (`CHECK >= 0 AND <= qty_allocated`).
++- **`warehouse_tasks` (`WarehouseTask`):** `task_no` (`UNIQUE`), `task_type` (`TaskType`), `status` (`OrderStatus`), `item_id` (`FK`), `lot_no`, `from_location_id` (`FK`), `to_location_id` (`FK`), `qty_expected` (`CHECK > 0`), `qty_completed` (`CHECK >= 0 AND <= qty_expected`), `inbound_order_id` (`FK`), `outbound_order_id` (`FK`), `operator_id`, `created_at`, `updated_at`.
++
++---
++
++## 4. Seed Data Baseline (`engine/seed.py`)
++`seed_data(session)` is fully **idempotent** and populates master data without writing directly to `inventory_balances`:
++- **24 Locations in Zone `A`:**
++  - `1` Receiving Dock (`A-00-RCV-L01-B01`)
++  - `1` Staging Area (`A-00-STG-L01-B01`)
++  - `1` Dispatch Dock (`A-00-DSP-L01-B01`)
++  - `1` Damaged Hold (`A-00-DMG-L01-B01`)
++  - `20` Storage Bins (`A-01-R01-L01-B01` through `A-01-R02-L02-B05`)
++- **10 SKUs (`SKU-MLK-001` through `SKU-BOX-010`):** distinct weights (`0.32`–`6.40 kg`), volumes (`0.0007`–`0.0360 m³`), and shelf lives (`14`–`1095` days plus non-perishable `None`).
