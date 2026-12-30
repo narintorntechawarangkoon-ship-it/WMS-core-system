@@ -15,3 +15,12 @@
 
 ### Summary
 เพิ่ม reset_database(reseed=True) ใน engine/database.py (re-export ใน engine/seed.py), เพิ่มส่วน Danger Zone: Reset System ใน Sidebar ของ ui/app.py พร้อม checkbox ยืนยัน + reseed + ล้าง session state, เพิ่ม tests/test_reset_database.py, ทดสอบ pytest -v ผ่าน 39/39 (100%) และ push ขึ้น origin/main
+
+---
+
+## Topic: Master Data Management (Custom SKU & Location UI)
+- **Primary Intake:** `[👑 @lead]`
+- **Test Status:** No tests executed in this turn
+
+### Summary
+สร้าง engine/master_data_service.py (create_item, create_location, idempotent generate_storage_bins), เพิ่ม GET/POST /api/items และ /api/locations ใน api/main.py, เพิ่มแท็บ Master Data ใน ui/app.py พร้อมอัปเดต dropdown อัตโนมัติ, ทดสอบ pytest -v ผ่าน 43/43 (100%) และ push ขึ้น origin/main

@@ -37,6 +37,11 @@ from engine.inbound_service import (
 from engine.inventory_service import adjust_stock, reconcile_ledger, transfer_stock
 from engine.kpi_service import calculate_kpi_summary
 from engine.label_service import generate_carton_label_pdf, generate_location_label_pdf
+from engine.master_data_service import (
+    create_item,
+    create_location,
+    generate_storage_bins,
+)
 from engine.models import (
     CycleCountStatus,
     InboundOrder,
@@ -241,6 +246,39 @@ class PendingApprovalResponse(BaseModel):
     created_at: datetime
 
 
+class CreateItemRequest(BaseModel):
+    sku: str
+    name: str
+    barcode: str
+    uom: str = "EA"
+    unit_weight_kg: float
+    unit_volume_m3: float
+    shelf_life_days: Optional[int] = None
+
+
+class CreateLocationRequest(BaseModel):
+    code: str
+    zone: str
+    aisle: str
+    rack: str
+    level: str
+    bin: str
+    location_type: LocationType
+    max_weight_kg: float
+    max_volume_m3: float
+    is_active: bool = True
+
+
+class GenerateBinsRequest(BaseModel):
+    zone: str
+    aisle: str
+    rack_count: int = Field(gt=0)
+    level_count: int = Field(gt=0)
+    bin_per_level: int = Field(gt=0)
+    max_weight_kg: float
+    max_volume_m3: float
+
+
 @app.get("/health")
 def health() -> dict:
     return {"status": "ok"}
@@ -252,9 +290,28 @@ def run_seed(session: Session = Depends(get_db_session)) -> dict:
 
 
 @app.get("/items")
+@app.get("/api/items")
 def list_items(session: Session = Depends(get_db_session)) -> List[dict]:
     items = session.exec(select(Item).order_by(Item.sku)).all()
     return [item.model_dump() for item in items]
+
+
+@app.post("/api/items", status_code=status.HTTP_201_CREATED)
+def api_create_item(
+    payload: CreateItemRequest,
+    session: Session = Depends(get_db_session),
+) -> dict:
+    item = create_item(
+        session,
+        sku=payload.sku,
+        name=payload.name,
+        barcode=payload.barcode,
+        uom=payload.uom,
+        unit_weight_kg=payload.unit_weight_kg,
+        unit_volume_m3=payload.unit_volume_m3,
+        shelf_life_days=payload.shelf_life_days,
+    )
+    return item.model_dump()
 
 
 @app.get("/items/by-barcode/{barcode}")
@@ -266,6 +323,7 @@ def get_item_by_barcode(barcode: str, session: Session = Depends(get_db_session)
 
 
 @app.get("/locations")
+@app.get("/api/locations")
 def list_locations(
     location_type: Optional[LocationType] = None,
     active_only: bool = True,
@@ -277,6 +335,50 @@ def list_locations(
     if active_only:
         stmt = stmt.where(Location.is_active == True)  # noqa: E712
     return [loc.model_dump() for loc in session.exec(stmt).all()]
+
+
+@app.post("/api/locations", status_code=status.HTTP_201_CREATED)
+def api_create_location(
+    payload: CreateLocationRequest,
+    session: Session = Depends(get_db_session),
+) -> dict:
+    loc = create_location(
+        session,
+        code=payload.code,
+        zone=payload.zone,
+        aisle=payload.aisle,
+        rack=payload.rack,
+        level=payload.level,
+        bin=payload.bin,
+        location_type=payload.location_type,
+        max_weight_kg=payload.max_weight_kg,
+        max_volume_m3=payload.max_volume_m3,
+        is_active=payload.is_active,
+    )
+    return loc.model_dump()
+
+
+@app.post("/api/locations/generate-bins", status_code=status.HTTP_201_CREATED)
+def api_generate_storage_bins(
+    payload: GenerateBinsRequest,
+    session: Session = Depends(get_db_session),
+) -> dict:
+    res = generate_storage_bins(
+        session,
+        zone=payload.zone,
+        aisle=payload.aisle,
+        rack_count=payload.rack_count,
+        level_count=payload.level_count,
+        bin_per_level=payload.bin_per_level,
+        max_weight_kg=payload.max_weight_kg,
+        max_volume_m3=payload.max_volume_m3,
+    )
+    return {
+        "created_count": res.created_count,
+        "skipped_count": res.skipped_count,
+        "created_locations": [loc.model_dump() for loc in res.created_locations],
+        "skipped_codes": res.skipped_codes,
+    }
 
 
 @app.post("/inbound/orders", status_code=status.HTTP_201_CREATED)

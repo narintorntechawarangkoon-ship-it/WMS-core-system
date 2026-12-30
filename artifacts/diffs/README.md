@@ -1,5 +1,7 @@
 # Unified Diffs Index (`-U1`)
 
+- 2026-12-30 — [Diff: `master_data_management_ui` (2 file(s), 297 lines, backup `20261230T064335180484Z_master_data_management_ui`)](./2026-12-30/master_data_management_ui.diff)
+
 - 2026-12-30 — [Diff: `add_safe_reset_database_ui` (3 file(s), 71 lines, backup `20261230T062408024673Z_add_safe_reset_database_ui`)](./2026-12-30/add_safe_reset_database_ui.diff)
 
 - 2026-12-30 — [Diff: `streamlit_standalone_direct_engine` (3 file(s), 1042 lines, backup `20261230T023358474565Z_streamlit_cloud_standalone_direct_engine`)](./2026-12-30/streamlit_standalone_direct_engine.diff)

@@ -1,0 +1,297 @@
+--- a/api/main.py
++++ b/api/main.py
+@@ -39,2 +39,7 @@
+ from engine.label_service import generate_carton_label_pdf, generate_location_label_pdf
++from engine.master_data_service import (
++    create_item,
++    create_location,
++    generate_storage_bins,
++)
+ from engine.models import (
+@@ -243,2 +248,35 @@
+ 
++class CreateItemRequest(BaseModel):
++    sku: str
++    name: str
++    barcode: str
++    uom: str = "EA"
++    unit_weight_kg: float
++    unit_volume_m3: float
++    shelf_life_days: Optional[int] = None
++
++
++class CreateLocationRequest(BaseModel):
++    code: str
++    zone: str
++    aisle: str
++    rack: str
++    level: str
++    bin: str
++    location_type: LocationType
++    max_weight_kg: float
++    max_volume_m3: float
++    is_active: bool = True
++
++
++class GenerateBinsRequest(BaseModel):
++    zone: str
++    aisle: str
++    rack_count: int = Field(gt=0)
++    level_count: int = Field(gt=0)
++    bin_per_level: int = Field(gt=0)
++    max_weight_kg: float
++    max_volume_m3: float
++
++
+ @app.get("/health")
+@@ -254,2 +292,3 @@
+ @app.get("/items")
++@app.get("/api/items")
+ def list_items(session: Session = Depends(get_db_session)) -> List[dict]:
+@@ -257,2 +296,20 @@
+     return [item.model_dump() for item in items]
++
++
++@app.post("/api/items", status_code=status.HTTP_201_CREATED)
++def api_create_item(
++    payload: CreateItemRequest,
++    session: Session = Depends(get_db_session),
++) -> dict:
++    item = create_item(
++        session,
++        sku=payload.sku,
++        name=payload.name,
++        barcode=payload.barcode,
++        uom=payload.uom,
++        unit_weight_kg=payload.unit_weight_kg,
++        unit_volume_m3=payload.unit_volume_m3,
++        shelf_life_days=payload.shelf_life_days,
++    )
++    return item.model_dump()
+ 
+@@ -268,2 +325,3 @@
+ @app.get("/locations")
++@app.get("/api/locations")
+ def list_locations(
+@@ -279,2 +337,46 @@
+     return [loc.model_dump() for loc in session.exec(stmt).all()]
++
++
++@app.post("/api/locations", status_code=status.HTTP_201_CREATED)
++def api_create_location(
++    payload: CreateLocationRequest,
++    session: Session = Depends(get_db_session),
++) -> dict:
++    loc = create_location(
++        session,
++        code=payload.code,
++        zone=payload.zone,
++        aisle=payload.aisle,
++        rack=payload.rack,
++        level=payload.level,
++        bin=payload.bin,
++        location_type=payload.location_type,
++        max_weight_kg=payload.max_weight_kg,
++        max_volume_m3=payload.max_volume_m3,
++        is_active=payload.is_active,
++    )
++    return loc.model_dump()
++
++
++@app.post("/api/locations/generate-bins", status_code=status.HTTP_201_CREATED)
++def api_generate_storage_bins(
++    payload: GenerateBinsRequest,
++    session: Session = Depends(get_db_session),
++) -> dict:
++    res = generate_storage_bins(
++        session,
++        zone=payload.zone,
++        aisle=payload.aisle,
++        rack_count=payload.rack_count,
++        level_count=payload.level_count,
++        bin_per_level=payload.bin_per_level,
++        max_weight_kg=payload.max_weight_kg,
++        max_volume_m3=payload.max_volume_m3,
++    )
++    return {
++        "created_count": res.created_count,
++        "skipped_count": res.skipped_count,
++        "created_locations": [loc.model_dump() for loc in res.created_locations],
++        "skipped_codes": res.skipped_codes,
++    }
+ 
+--- a/ui/app.py
++++ b/ui/app.py
+@@ -39,2 +39,7 @@
+ from engine.label_service import generate_carton_label_pdf, generate_location_label_pdf
++from engine.master_data_service import (
++    create_item,
++    create_location,
++    generate_storage_bins,
++)
+ from engine.models import (
+@@ -167,3 +172,3 @@
+ 
+-tab1, tab2, tab3, tab4, tab5 = st.tabs(
++tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(
+     [
+@@ -174,2 +179,3 @@
+         "Blind Cycle Count",
++        "Master Data",
+     ]
+@@ -828 +834,155 @@
+             st.info("No pending variance approvals.")
++
++with tab6:
++    st.subheader("Master Data Management — Custom SKU & Warehouse Locations")
++    st.markdown("### 1. Item Master (จัดการ SKU สินค้า)")
++    md_item_col1, md_item_col2 = st.columns([1, 2])
++
++    with md_item_col1:
++        with st.form("create_custom_item_form"):
++            new_sku = st.text_input("รหัส SKU (กำหนดเอง)", placeholder="เช่น DRK-TEA-500ML")
++            new_name = st.text_input("ชื่อสินค้า (ไทย/อังกฤษ)", placeholder="เช่น ชาเขียวมะลิ 500 มล.")
++            new_barcode = st.text_input("Barcode", placeholder="เช่น 8859990001112")
++            new_uom = st.selectbox("หน่วยนับ (UOM)", options=["EA", "BOTTLE", "BOX", "PACK", "CASE", "BAG", "CUP", "JUG", "BUNDLE"])
++            new_weight = st.number_input("น้ำหนักต่อหน่วย (kg)", min_value=0.001, value=0.5, step=0.05, format="%.3f")
++            new_volume = st.number_input("ปริมาตรต่อหน่วย (m³)", min_value=0.0001, value=0.0010, step=0.0005, format="%.4f")
++            new_shelf_life = st.number_input("อายุสินค้าเริ่มต้น (วัน, 0 = ไม่หมดอายุ)", min_value=0, value=0, step=1)
++            submit_new_item = st.form_submit_button("เพิ่มสินค้าใหม่ (Create SKU)", type="primary", use_container_width=True)
++            if submit_new_item:
++                try:
++                    with Session(db_engine) as session:
++                        created_item = create_item(
++                            session,
++                            sku=new_sku,
++                            name=new_name,
++                            barcode=new_barcode,
++                            uom=new_uom,
++                            unit_weight_kg=float(new_weight),
++                            unit_volume_m3=float(new_volume),
++                            shelf_life_days=int(new_shelf_life) if int(new_shelf_life) > 0 else None,
++                        )
++                    st.success(f"สร้าง SKU สำเร็จ: {created_item.sku} ({created_item.name})")
++                    st.rerun()
++                except (WMSDomainError, ValueError, IntegrityError) as exc:
++                    st.error(str(exc))
++
++    with md_item_col2:
++        if items_list:
++            item_rows = [
++                {
++                    "sku": i.sku,
++                    "name": i.name,
++                    "barcode": i.barcode,
++                    "uom": i.uom,
++                    "unit_weight_kg": i.unit_weight_kg,
++                    "unit_volume_m3": i.unit_volume_m3,
++                    "shelf_life_days": i.shelf_life_days,
++                }
++                for i in items_list
++            ]
++            st.dataframe(pd.DataFrame(item_rows), use_container_width=True, hide_index=True)
++        else:
++            st.info("ยังไม่มีรายการสินค้าในระบบ สามารถเพิ่ม SKU เองจากฟอร์มด้านซ้ายได้เลย")
++
++    st.divider()
++    st.markdown("### 2. Location Master (จัดการพิกัดคลังสินค้า)")
++    md_loc_col1, md_loc_col2 = st.columns(2)
++
++    with md_loc_col1:
++        st.markdown("#### สร้างพิกัดทีละจุด (Single Location)")
++        with st.form("create_single_location_form"):
++            l_type = st.selectbox(
++                "ประเภทพิกัด (Location Type)",
++                options=[t.value for t in LocationType],
++                index=0,
++            )
++            lc1, lc2, lc3 = st.columns(3)
++            l_zone = lc1.text_input("Zone", value="A", key="md_l_zone")
++            l_aisle = lc2.text_input("Aisle", value="00", key="md_l_aisle")
++            l_rack = lc3.text_input("Rack / Area", value="RCV", key="md_l_rack")
++            lc4, lc5 = st.columns(2)
++            l_level = lc4.text_input("Level", value="L01", key="md_l_level")
++            l_bin = lc5.text_input("Bin", value="B01", key="md_l_bin")
++            default_loc_code = f"{l_zone.strip().upper()}-{l_aisle.strip().upper()}-{l_rack.strip().upper()}-{l_level.strip().upper()}-{l_bin.strip().upper()}"
++            l_code = st.text_input("Location Code (เว้นว่างเพื่อสร้างอัตโนมัติ)", value="", placeholder=default_loc_code)
++            lw1, lw2 = st.columns(2)
++            l_max_w = lw1.number_input("Max Weight (kg)", min_value=1.0, value=1000.0, step=50.0, key="md_l_mw")
++            l_max_v = lw2.number_input("Max Volume (m³)", min_value=0.1, value=2.0, step=0.5, key="md_l_mv")
++            if st.form_submit_button("สร้างพิกัดใหม่ (Create Location)", use_container_width=True):
++                final_code = l_code.strip() or default_loc_code
++                try:
++                    with Session(db_engine) as session:
++                        created_loc = create_location(
++                            session,
++                            code=final_code,
++                            zone=l_zone,
++                            aisle=l_aisle,
++                            rack=l_rack,
++                            level=l_level,
++                            bin=l_bin,
++                            location_type=l_type,
++                            max_weight_kg=float(l_max_w),
++                            max_volume_m3=float(l_max_v),
++                        )
++                    st.success(f"สร้างพิกัดสำเร็จ: {created_loc.code} ({created_loc.location_type.value})")
++                    st.rerun()
++                except (WMSDomainError, ValueError, IntegrityError) as exc:
++                    st.error(str(exc))
++
++    with md_loc_col2:
++        st.markdown("#### สร้าง Storage Bin อัตโนมัติเป็นชุด (Batch Generator)")
++        with st.form("generate_storage_bins_form"):
++            gb1, gb2 = st.columns(2)
++            g_zone = gb1.text_input("Zone", value="B", key="md_g_zone")
++            g_aisle = gb2.text_input("Aisle", value="01", key="md_g_aisle")
++            gb3, gb4, gb5 = st.columns(3)
++            g_racks = gb3.number_input("จำนวน Rack", min_value=1, max_value=20, value=2, step=1)
++            g_levels = gb4.number_input("จำนวน Level", min_value=1, max_value=10, value=2, step=1)
++            g_bins = gb5.number_input("Bin ต่อ Level", min_value=1, max_value=20, value=5, step=1)
++            gw1, gw2 = st.columns(2)
++            g_max_w = gw1.number_input("Max Weight / Bin (kg)", min_value=1.0, value=800.0, step=50.0, key="md_g_mw")
++            g_max_v = gw2.number_input("Max Volume / Bin (m³)", min_value=0.1, value=1.8, step=0.2, key="md_g_mv")
++            if st.form_submit_button("สร้าง Storage Bins เป็นชุด", type="primary", use_container_width=True):
++                try:
++                    with Session(db_engine) as session:
++                        gen_res = generate_storage_bins(
++                            session,
++                            zone=g_zone,
++                            aisle=g_aisle,
++                            rack_count=int(g_racks),
++                            level_count=int(g_levels),
++                            bin_per_level=int(g_bins),
++                            max_weight_kg=float(g_max_w),
++                            max_volume_m3=float(g_max_v),
++                        )
++                    st.success(
++                        f"สร้าง Storage Bins สำเร็จ +{gen_res.created_count} ช่อง "
++                        f"(ข้ามที่มีอยู่แล้ว {gen_res.skipped_count} ช่อง)"
++                    )
++                    st.rerun()
++                except (WMSDomainError, ValueError, IntegrityError) as exc:
++                    st.error(str(exc))
++
++    st.markdown("#### ตารางพิกัดคลังสินค้าทั้งหมด")
++    with Session(db_engine) as session:
++        all_locations = list(session.exec(select(Location).order_by(Location.code)).all())
++    if all_locations:
++        loc_rows = [
++            {
++                "code": loc.code,
++                "location_type": loc.location_type.value,
++                "zone": loc.zone,
++                "aisle": loc.aisle,
++                "rack": loc.rack,
++                "level": loc.level,
++                "bin": loc.bin,
++                "max_weight_kg": loc.max_weight_kg,
++                "max_volume_m3": loc.max_volume_m3,
++                "is_active": loc.is_active,
++            }
++            for loc in all_locations
++        ]
++        st.dataframe(pd.DataFrame(loc_rows), use_container_width=True, hide_index=True)
++    else:
++        st.info("ยังไม่มีพิกัดคลังสินค้า สามารถสร้างทีละจุดหรือสร้างเป็นชุดได้จากฟอร์มด้านบน")
++

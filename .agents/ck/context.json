@@ -1,8 +1,8 @@
 {
   "schema_version": "1.2.0",
-  "saved_at": "2026-12-30T06:25:37.370664Z",
+  "saved_at": "2026-12-30T06:46:06.642588Z",
   "project": "WMS-core-system",
-  "active_objective": "Add Safe Reset Database Button in Sidebar",
+  "active_objective": "Master Data Management (Custom SKU & Location UI)",
   "status": "COMPLETED",
   "key_decisions": [],
   "touched_files": [],
