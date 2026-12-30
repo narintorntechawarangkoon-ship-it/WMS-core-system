@@ -138,6 +138,23 @@ def init_db(db_engine: Optional[Engine] = None) -> Engine:
     return target_engine
 
 
+def reset_database(
+    reseed: bool = True,
+    db_engine: Optional[Engine] = None,
+) -> dict[str, int]:
+    import engine.models  # noqa: F401
+
+    target_engine = db_engine or get_engine()
+    SQLModel.metadata.drop_all(target_engine)
+    SQLModel.metadata.create_all(target_engine)
+    if reseed:
+        from engine.seed import seed_data
+
+        with Session(target_engine) as session:
+            return seed_data(session)
+    return {"locations_created": 0, "items_created": 0}
+
+
 def get_session(db_engine: Optional[Engine] = None) -> Generator[Session, None, None]:
     target_engine = db_engine or get_engine()
     with Session(target_engine) as session:

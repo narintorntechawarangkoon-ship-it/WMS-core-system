@@ -4,7 +4,7 @@ from typing import Dict, List
 
 from sqlmodel import Session, select
 
-from engine.database import get_engine, init_db
+from engine.database import get_engine, init_db, reset_database
 from engine.models import Item, Location, LocationType
 
 

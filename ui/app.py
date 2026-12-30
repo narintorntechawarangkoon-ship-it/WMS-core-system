@@ -26,7 +26,7 @@ from engine.cycle_count_service import (
     list_pending_approval_tasks,
     submit_count,
 )
-from engine.database import create_db_engine, get_database_url, init_db
+from engine.database import create_db_engine, get_database_url, init_db, reset_database
 from engine.exceptions import WMSDomainError
 from engine.inbound_service import (
     confirm_putaway,
@@ -114,6 +114,38 @@ with st.sidebar:
             st.rerun()
         except (WMSDomainError, IntegrityError, Exception) as exc:
             st.error(f"Seed failed: {exc}")
+
+    st.divider()
+    st.subheader("Danger Zone: Reset System")
+    confirm_reset = st.checkbox(
+        "ยืนยันต้องการล้างข้อมูลทั้งหมดเริ่มใหม่จาก 0",
+        value=False,
+        key="confirm_reset_db",
+    )
+    reseed_after_reset = st.checkbox(
+        "สร้างรายการสินค้า (SKU) และพิกัดคลัง (Location) ตั้งต้นให้ทันที",
+        value=True,
+        key="reseed_after_reset_db",
+    )
+    if st.button(
+        "Reset Database Now",
+        disabled=not confirm_reset,
+        use_container_width=True,
+    ):
+        try:
+            reset_database(reseed=reseed_after_reset, db_engine=db_engine)
+            for stale_key in (
+                "last_received_label",
+                "inbound_last_scan",
+                "outbound_pick_last_scan",
+                "cycle_count_last_scan",
+                "confirm_reset_db",
+            ):
+                st.session_state.pop(stale_key, None)
+            st.success("รีเซ็ตฐานข้อมูลเรียบร้อยแล้ว")
+            st.rerun()
+        except Exception as exc:
+            st.error(f"Reset failed: {exc}")
 
 with Session(db_engine) as master_session:
     items_list = list(master_session.exec(select(Item).order_by(Item.sku)).all())

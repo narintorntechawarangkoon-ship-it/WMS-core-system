@@ -1,5 +1,7 @@
 # Conversations Vault
 
+- 2026-12-30 — [👑 @lead]: [Add Safe Reset Database Button in Sidebar](./2026-12-30/20261230_conversations.md) — เพิ่ม reset_database(reseed=True) ใน engine/database.py (re-export ใน engine/seed.py), เพิ่มส่วน Danger Zone: Reset System ใน Sidebar ของ ui/app.py พร้อม checkbox ยืนยัน + reseed + ล้าง session state, เพิ่ม tests/test_reset_database.py, ทดสอบ pytest -v ผ่าน 39/39 (100%) และ push ขึ้น origin/main
+
 - 2026-12-30 — [👑 @lead]: [Streamlit Community Cloud Standalone Direct-Engine Refactor](./2026-12-30/20261230_conversations.md) — ปรับ ui/app.py ให้เรียก engine/ โดยตรงครบ 5 แท็บ (ไม่ยิง localhost:8000), คง ROOT_DIR ใน sys.path, ซิงก์ st.secrets DATABASE_URL, เรียก init_db() ตอนเปิดแอป + ปุ่มสร้างข้อมูลจำลอง (Seed Demo Data) บน Sidebar, ตรวจ requirements.txt/packages.txt, ทดสอบ pytest -v ผ่าน 37/37 (100%) และ push ขึ้น origin/main
 
 - 2026-12-29 — [👑 @lead]: [Fix Streamlit Cloud sys.path Import in ui/app.py](./2026-12-29/20261229_conversations.md) — เพิ่ม ROOT_DIR เข้า sys.path ด้านบนสุดของ ui/app.py และ ui/components/scanner.py, ตรวจ __init__.py ครบ, ทดสอบ runpy จากโฟลเดอร์ ui/ และ pytest -v ผ่าน 36/36 (100%) และ push ขึ้น origin/main

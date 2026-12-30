@@ -1,8 +1,8 @@
 {
   "schema_version": "1.2.0",
-  "saved_at": "2026-12-30T02:36:05.672349Z",
+  "saved_at": "2026-12-30T06:25:37.370664Z",
   "project": "WMS-core-system",
-  "active_objective": "Streamlit Community Cloud Standalone Direct-Engine Refactor",
+  "active_objective": "Add Safe Reset Database Button in Sidebar",
   "status": "COMPLETED",
   "key_decisions": [],
   "touched_files": [],
