@@ -193,3 +193,43 @@ def test_label_api_endpoints_return_pdf_response(client: TestClient) -> None:
     assert all_loc_res.headers["content-type"] == "application/pdf"
     assert all_loc_res.content.startswith(b"%PDF-")
     assert len(all_loc_res.content) > 1000
+
+
+def test_ui_app_standalone_direct_engine_mode_and_syspath_init_db(
+    tmp_path: Path,
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    import runpy
+    import sys
+
+    from sqlalchemy import inspect as sa_inspect
+
+    repo_root = Path(__file__).resolve().parents[1]
+    app_path = repo_root / "ui" / "app.py"
+    source = app_path.read_text(encoding="utf-8")
+
+    assert "localhost:8000" not in source
+    assert "127.0.0.1:8000" not in source
+    assert "import httpx" not in source
+    assert "ROOT_DIR = Path(__file__).resolve().parent.parent" in source
+    assert "init_db(" in source
+    assert "seed_data(" in source
+
+    ui_db_file = tmp_path / "ui_standalone.db"
+    monkeypatch.setenv("DATABASE_URL", f"sqlite:///{ui_db_file}")
+
+    original_sys_path = list(sys.path)
+    try:
+        sys.path[:] = [p for p in sys.path if Path(p).resolve() != repo_root.resolve()]
+        runpy.run_path(str(app_path))
+        assert str(repo_root) in sys.path
+    finally:
+        sys.path[:] = original_sys_path
+
+    check_engine = create_db_engine(f"sqlite:///{ui_db_file}")
+    try:
+        tables = set(sa_inspect(check_engine).get_table_names())
+        assert {"items", "locations", "inventory_balances", "stock_movements", "cycle_count_tasks"}.issubset(tables)
+    finally:
+        check_engine.dispose()
+

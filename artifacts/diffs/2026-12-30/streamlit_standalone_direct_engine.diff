@@ -1,0 +1,1042 @@
+--- a/ui/app.py
++++ b/ui/app.py
+@@ -4,5 +4,7 @@
+ import sys
++from collections.abc import Mapping
++from dataclasses import asdict
+ from datetime import date, timedelta
+ from pathlib import Path
+-from typing import Any, Optional
++from typing import Optional
+ 
+@@ -12,7 +14,43 @@
+ 
+-import httpx
+ import pandas as pd
+ import streamlit as st
+-
++from sqlalchemy.exc import IntegrityError
++from sqlmodel import Session, select
++
++from engine.allocation_service import allocate_order, create_outbound_order
+ from engine.barcode_service import ScanPayloadType
++from engine.cycle_count_service import (
++    approve_count_variance,
++    create_count_task,
++    list_blind_open_tasks,
++    list_pending_approval_tasks,
++    submit_count,
++)
++from engine.database import create_db_engine, get_database_url, init_db
++from engine.exceptions import WMSDomainError
++from engine.inbound_service import (
++    confirm_putaway,
++    create_inbound_order,
++    receive_goods,
++    suggest_putaway_bin,
++)
++from engine.inventory_service import reconcile_ledger, transfer_stock
++from engine.kpi_service import calculate_kpi_summary
++from engine.label_service import generate_carton_label_pdf, generate_location_label_pdf
++from engine.models import (
++    InboundOrder,
++    InboundOrderLine,
++    InventoryBalance,
++    Item,
++    Location,
++    LocationType,
++    OutboundOrder,
++    OutboundOrderLine,
++    StockMovement,
++    TaskStatus,
++    TaskType,
++    WarehouseTask,
++)
++from engine.outbound_service import confirm_pick, dispatch_order, get_optimized_pick_list
++from engine.seed import seed_data
+ from ui.components.scanner import render_barcode_scanner
+@@ -20,10 +58,25 @@
+ 
+-def _resolve_default_api_url() -> str:
++def _bootstrap_database_env_from_streamlit_secrets() -> None:
+     try:
+-        secret_url = st.secrets.get("API_BASE_URL") or st.secrets.get("WMS_API_URL")
+-        if isinstance(secret_url, str) and secret_url.strip():
+-            return secret_url.strip()
++        secret_db = st.secrets.get("DATABASE_URL")
++        if isinstance(secret_db, str) and secret_db.strip():
++            os.environ["DATABASE_URL"] = secret_db.strip()
++        else:
++            db_section = st.secrets.get("database")
++            if isinstance(db_section, Mapping):
++                nested = db_section.get("url") or db_section.get("DATABASE_URL")
++                if isinstance(nested, str) and nested.strip():
++                    os.environ["DATABASE_URL"] = nested.strip()
++        secret_ssl = st.secrets.get("DB_SSLMODE")
++        if isinstance(secret_ssl, str) and secret_ssl.strip():
++            os.environ["DB_SSLMODE"] = secret_ssl.strip()
+     except Exception:
+         pass
+-    return os.getenv("API_BASE_URL") or os.getenv("WMS_API_URL") or "http://127.0.0.1:8000"
++
++
++@st.cache_resource
++def _get_initialized_engine(database_url: str):
++    db_engine = create_db_engine(database_url)
++    init_db(db_engine)
++    return db_engine
+ 
+@@ -35,46 +88,6 @@
+ 
+-
+-def _api_request(
+-    method: str,
+-    base_url: str,
+-    path: str,
+-    *,
+-    params: Optional[dict[str, Any]] = None,
+-    json_body: Optional[dict[str, Any]] = None,
+-) -> tuple[bool, Any]:
+-    url = f"{base_url.rstrip('/')}{path}"
+-    try:
+-        with httpx.Client(timeout=15.0) as client:
+-            response = client.request(method, url, params=params, json=json_body)
+-        if response.status_code >= 400:
+-            try:
+-                detail = response.json().get("detail", response.text)
+-            except Exception:
+-                detail = response.text
+-            return False, f"HTTP {response.status_code}: {detail}"
+-        return True, response.json()
+-    except httpx.HTTPError as exc:
+-        return False, f"Connection error: {exc}"
+-
+-
+-def _api_fetch_pdf(
+-    base_url: str,
+-    path: str,
+-    *,
+-    params: Optional[dict[str, Any]] = None,
+-) -> tuple[bool, Any]:
+-    url = f"{base_url.rstrip('/')}{path}"
+-    try:
+-        with httpx.Client(timeout=20.0) as client:
+-            response = client.get(url, params=params)
+-        if response.status_code >= 400:
+-            try:
+-                detail = response.json().get("detail", response.text)
+-            except Exception:
+-                detail = response.text
+-            return False, f"HTTP {response.status_code}: {detail}"
+-        return True, response.content
+-    except httpx.HTTPError as exc:
+-        return False, f"Connection error: {exc}"
+-
++_bootstrap_database_env_from_streamlit_secrets()
++resolved_db_url = get_database_url()
++db_engine = _get_initialized_engine(resolved_db_url)
++db_dialect = db_engine.dialect.name.upper()
+ 
+@@ -83,4 +96,8 @@
+ with st.sidebar:
+-    st.header("Connection & Operator")
+-    api_url = st.text_input("FastAPI Base URL", value=_resolve_default_api_url())
++    st.header("Database & Operator")
++    if db_dialect == "POSTGRESQL":
++        st.success("Database: PostgreSQL (Cloud Ready)")
++    else:
++        st.info(f"Database: {db_dialect} (Local)")
++
+     operator_id = st.text_input("Operator ID", value="op-01")
+@@ -88,15 +105,31 @@
+ 
+-    ok_health, health_data = _api_request("GET", api_url, "/health")
+-    if ok_health:
+-        st.success("API Connected")
+-    else:
+-        st.error(f"API Offline ({health_data})")
+-
+-    if st.button("Initialize / Seed Demo Data", use_container_width=True):
+-        ok_seed, seed_res = _api_request("POST", api_url, "/seed")
+-        if ok_seed:
+-            st.success(f"Seeded: {seed_res}")
++    if st.button("สร้างข้อมูลจำลอง (Seed Demo Data)", use_container_width=True, type="primary"):
++        try:
++            with Session(db_engine) as session:
++                seed_res = seed_data(session)
++            st.success(
++                f"Seed สำเร็จ: Locations +{seed_res['locations_created']}, "
++                f"SKUs +{seed_res['items_created']}"
++            )
+             st.rerun()
+-        else:
+-            st.error(str(seed_res))
++        except (WMSDomainError, IntegrityError, Exception) as exc:
++            st.error(f"Seed failed: {exc}")
++
++with Session(db_engine) as master_session:
++    items_list = list(master_session.exec(select(Item).order_by(Item.sku)).all())
++    locs_list = list(
++        master_session.exec(
++            select(Location)
++            .where(Location.is_active == True)  # noqa: E712
++            .order_by(Location.code)
++        ).all()
++    )
++
++sku_options = [item.sku for item in items_list]
++sku_to_item = {item.sku: item for item in items_list}
++item_id_to_item = {item.id: item for item in items_list if item.id is not None}
++barcode_to_sku = {item.barcode: item.sku for item in items_list}
++loc_id_to_code = {loc.id: loc.code for loc in locs_list if loc.id is not None}
++receiving_locs = [loc.code for loc in locs_list if loc.location_type == LocationType.RECEIVING]
++storage_locs = [loc.code for loc in locs_list if loc.location_type == LocationType.STORAGE]
+ 
+@@ -115,30 +148,35 @@
+     expiry_days = st.slider("Near-Expiry Alert Window (days)", min_value=7, max_value=90, value=30)
+-    ok_kpi, kpi = _api_request("GET", api_url, "/kpi/summary", params={"expiry_window_days": expiry_days})
+-
+-    if not ok_kpi:
+-        st.warning(str(kpi))
++    with Session(db_engine) as session:
++        kpi = calculate_kpi_summary(session, expiry_window_days=expiry_days)
++
++    c1, c2, c3, c4, c5 = st.columns(5)
++    c1.metric("Inventory Accuracy", f"{kpi.inventory_accuracy_pct:.2f}%")
++    c2.metric("Space Utilization (Vol)", f"{kpi.space_utilization_pct:.2f}%")
++    c3.metric(
++        "Bin Occupancy",
++        f"{kpi.bin_occupancy_pct:.2f}%",
++        f"{kpi.occupied_storage_bins}/{kpi.total_storage_bins} bins",
++    )
++    c4.metric(
++        "Order Fill Rate",
++        f"{kpi.order_fill_rate_pct:.2f}%",
++        f"{kpi.dispatched_orders}/{kpi.total_outbound_orders} dispatched",
++    )
++    c5.metric("Ledger Status", "BALANCED" if kpi.ledger_balanced else "DRIFT")
++
++    st.markdown("### Storage Bin Utilization")
++    if kpi.bin_utilizations:
++        bin_df = pd.DataFrame([asdict(b) for b in kpi.bin_utilizations])
++        chart_df = bin_df.set_index("location_code")[["weight_pct", "volume_pct"]]
++        st.bar_chart(chart_df)
++        st.dataframe(bin_df, use_container_width=True, hide_index=True)
+     else:
+-        c1, c2, c3, c4, c5 = st.columns(5)
+-        c1.metric("Inventory Accuracy", f"{kpi['inventory_accuracy_pct']:.2f}%")
+-        c2.metric("Space Utilization (Vol)", f"{kpi['space_utilization_pct']:.2f}%")
+-        c3.metric("Bin Occupancy", f"{kpi['bin_occupancy_pct']:.2f}%", f"{kpi['occupied_storage_bins']}/{kpi['total_storage_bins']} bins")
+-        c4.metric("Order Fill Rate", f"{kpi['order_fill_rate_pct']:.2f}%", f"{kpi['dispatched_orders']}/{kpi['total_outbound_orders']} dispatched")
+-        c5.metric("Ledger Status", "BALANCED" if kpi["ledger_balanced"] else "DRIFT")
+-
+-        st.markdown("### Storage Bin Utilization")
+-        bin_rows = kpi.get("bin_utilizations", [])
+-        if bin_rows:
+-            bin_df = pd.DataFrame(bin_rows)
+-            chart_df = bin_df.set_index("location_code")[["weight_pct", "volume_pct"]]
+-            st.bar_chart(chart_df)
+-            st.dataframe(bin_df, use_container_width=True, hide_index=True)
+-        else:
+-            st.info("No active storage bins found. Click 'Initialize / Seed Demo Data' in the sidebar.")
+-
+-        st.markdown(f"### Near-Expiry Alerts (<= {expiry_days} days)")
+-        alerts = kpi.get("near_expiry_alerts", [])
+-        if alerts:
+-            st.dataframe(pd.DataFrame(alerts), use_container_width=True, hide_index=True)
+-        else:
+-            st.success("No items expiring within the selected window.")
++        st.info("ยังไม่มีข้อมูล Storage Bin กรุณากดปุ่ม 'สร้างข้อมูลจำลอง (Seed Demo Data)' ที่แถบ Sidebar ด้านซ้าย")
++
++    st.markdown(f"### Near-Expiry Alerts (<= {expiry_days} days)")
++    if kpi.near_expiry_alerts:
++        alert_df = pd.DataFrame([asdict(a) for a in kpi.near_expiry_alerts])
++        st.dataframe(alert_df, use_container_width=True, hide_index=True)
++    else:
++        st.success("No items expiring within the selected window.")
+ 
+@@ -146,12 +184,2 @@
+     st.subheader("Inbound Receiving, Directed Putaway & Label Printing")
+-    ok_items, items_data = _api_request("GET", api_url, "/items")
+-    ok_locs, locs_data = _api_request("GET", api_url, "/locations")
+-    items_list = items_data if ok_items else []
+-    locs_list = locs_data if ok_locs else []
+-    sku_options = [item["sku"] for item in items_list]
+-    sku_to_item = {item["sku"]: item for item in items_list}
+-    barcode_to_sku = {item["barcode"]: item["sku"] for item in items_list}
+-    receiving_locs = [loc["code"] for loc in locs_list if loc["location_type"] == "RECEIVING"]
+-    storage_locs = [loc["code"] for loc in locs_list if loc["location_type"] == "STORAGE"]
+-
+     inbound_scan = render_barcode_scanner(
+@@ -187,16 +215,14 @@
+             if submit_po and in_sku:
+-                ok_po, po_res = _api_request(
+-                    "POST",
+-                    api_url,
+-                    "/inbound/orders",
+-                    json_body={
+-                        "order_no": po_no,
+-                        "supplier_name": supplier_name,
+-                        "lines": [{"sku": in_sku, "qty_expected": int(in_qty)}],
+-                    },
+-                )
+-                if ok_po:
+-                    st.success(f"Created Inbound Order ID={po_res['id']} ({po_res['order_no']})")
+-                else:
+-                    st.error(str(po_res))
++                try:
++                    with Session(db_engine) as session:
++                        po_obj = create_inbound_order(
++                            session,
++                            order_no=po_no,
++                            supplier_name=supplier_name,
++                            lines=[{"sku": in_sku, "qty_expected": int(in_qty)}],
++                        )
++                    st.success(f"Created Inbound Order ID={po_obj.id} ({po_obj.order_no})")
++                    st.rerun()
++                except (WMSDomainError, IntegrityError) as exc:
++                    st.error(str(exc))
+ 
+@@ -204,4 +230,9 @@
+         st.markdown("#### 2. Receive Goods at Receiving Dock")
+-        ok_in_orders, in_orders = _api_request("GET", api_url, "/inbound/orders")
+-        in_order_options = {f"#{o['id']} - {o['order_no']} ({o['status']})": o for o in (in_orders if ok_in_orders else [])}
++        with Session(db_engine) as session:
++            in_orders = list(session.exec(select(InboundOrder).order_by(InboundOrder.id.desc())).all())
++        in_order_options = {
++            f"#{o.id} - {o.order_no} ({o.status.value})": o
++            for o in in_orders
++            if o.id is not None
++        }
+         with st.form("receive_goods_form"):
+@@ -218,23 +249,27 @@
+                 po_obj = in_order_options[selected_po_label]
+-                ok_rcv, rcv_res = _api_request(
+-                    "POST",
+-                    api_url,
+-                    "/inbound/receive",
+-                    json_body={
+-                        "order_id": po_obj["id"],
+-                        "sku": rcv_sku,
+-                        "qty": int(rcv_qty),
+-                        "lot_no": rcv_lot,
+-                        "expiry_date": rcv_expiry.isoformat() if has_expiry else None,
+-                        "receiving_location_code": rcv_loc,
+-                        "operator_id": operator_id,
+-                    },
+-                )
+-                if ok_rcv:
+-                    task_info = rcv_res["putaway_task"]
++                assert po_obj.id is not None
++                try:
++                    with Session(db_engine) as session:
++                        rcv_res = receive_goods(
++                            session,
++                            order_id=po_obj.id,
++                            sku=rcv_sku,
++                            qty=int(rcv_qty),
++                            lot_no=rcv_lot,
++                            expiry_date=rcv_expiry if has_expiry else None,
++                            receiving_location_code=rcv_loc,
++                            operator_id=operator_id,
++                        )
++                        suggested_code = (
++                            loc_id_to_code.get(rcv_res.putaway_task.to_location_id)
++                            if rcv_res.putaway_task.to_location_id is not None
++                            else None
++                        )
++                    matched_item = sku_to_item.get(rcv_sku)
+                     st.session_state["last_received_label"] = {
++                        "item_name": matched_item.name if matched_item else rcv_sku,
+                         "sku": rcv_sku,
+                         "lot_no": rcv_lot,
+-                        "location_code": task_info.get("suggested_location_code") or rcv_loc,
+-                        "qty_text": f"{int(rcv_qty)} {sku_to_item.get(rcv_sku, {}).get('uom', 'EA')}",
++                        "location_code": suggested_code or rcv_loc,
++                        "qty_text": f"{int(rcv_qty)} {matched_item.uom if matched_item else 'EA'}",
+                         "mfg_date": date.today().isoformat(),
+@@ -243,7 +278,8 @@
+                     st.success(
+-                        f"Received! Putaway Task #{task_info['id']} created. "
+-                        f"Suggested Bin: {task_info.get('suggested_location_code') or 'Manual selection'}"
++                        f"Received! Putaway Task #{rcv_res.putaway_task.id} created. "
++                        f"Suggested Bin: {suggested_code or 'Manual selection'}"
+                     )
+-                else:
+-                    st.error(str(rcv_res))
++                    st.rerun()
++                except (WMSDomainError, IntegrityError) as exc:
++                    st.error(str(exc))
+ 
+@@ -251,19 +287,52 @@
+         lbl = st.session_state["last_received_label"]
+-        ok_pdf, pdf_bytes = _api_fetch_pdf(api_url, "/api/labels/carton", params=lbl)
+-        if ok_pdf:
+-            st.download_button(
+-                label=f"ดาวน์โหลดฉลาก PDF ({lbl['sku']} / {lbl['lot_no']})",
+-                data=pdf_bytes,
+-                file_name=f"carton_{lbl['sku']}_{lbl['lot_no']}.pdf",
+-                mime="application/pdf",
+-            )
++        pdf_bytes = generate_carton_label_pdf(
++            item_name=lbl["item_name"],
++            sku=lbl["sku"],
++            lot_no=lbl["lot_no"],
++            location_code=lbl["location_code"],
++            qty_text=lbl["qty_text"],
++            mfg_date=lbl["mfg_date"],
++            exp_date=lbl["exp_date"] or None,
++        )
++        st.download_button(
++            label=f"ดาวน์โหลดฉลาก PDF ({lbl['sku']} / {lbl['lot_no']})",
++            data=pdf_bytes,
++            file_name=f"carton_{lbl['sku']}_{lbl['lot_no']}.pdf",
++            mime="application/pdf",
++        )
+ 
+     st.markdown("#### 3. Directed Putaway Tasks")
+-    ok_put_tasks, put_tasks = _api_request("GET", api_url, "/inbound/putaway/tasks", params={"status_filter": "OPEN"})
+-    open_put_tasks = put_tasks if ok_put_tasks else []
++    with Session(db_engine) as session:
++        open_put_tasks = list(
++            session.exec(
++                select(WarehouseTask)
++                .where(
++                    WarehouseTask.task_type == TaskType.PUTAWAY,
++                    WarehouseTask.status == TaskStatus.OPEN,
++                )
++                .order_by(WarehouseTask.id.desc())
++            ).all()
++        )
+     if open_put_tasks:
+-        st.dataframe(pd.DataFrame(open_put_tasks), use_container_width=True, hide_index=True)
+-        task_map = {f"#{t['id']} {t['task_no']} | {t['sku']} x{t['qty_expected']} (Lot {t['lot_no']})": t for t in open_put_tasks}
++        put_rows = [
++            {
++                "id": t.id,
++                "task_no": t.task_no,
++                "sku": item_id_to_item[t.item_id].sku if t.item_id in item_id_to_item else "",
++                "lot_no": t.lot_no,
++                "qty_expected": t.qty_expected,
++                "from_location_code": loc_id_to_code.get(t.from_location_id) if t.from_location_id else None,
++                "to_location_code": loc_id_to_code.get(t.to_location_id) if t.to_location_id else None,
++                "status": t.status.value,
++            }
++            for t in open_put_tasks
++        ]
++        st.dataframe(pd.DataFrame(put_rows), use_container_width=True, hide_index=True)
++        task_map = {
++            f"#{r['id']} {r['task_no']} | {r['sku']} x{r['qty_expected']} (Lot {r['lot_no']})": t
++            for r, t in zip(put_rows, open_put_tasks)
++        }
+         selected_put_label = st.selectbox("Select Putaway Task", options=list(task_map.keys()))
+         sel_task = task_map[selected_put_label]
++        sel_item = item_id_to_item.get(sel_task.item_id)
+ 
+@@ -272,44 +341,35 @@
+             if st.button("Suggest Optimal Bin"):
+-                ok_sug, sug = _api_request(
+-                    "GET",
+-                    api_url,
+-                    "/inbound/putaway/suggest",
+-                    params={"item_id": sel_task["item_id"], "qty": sel_task["qty_expected"]},
+-                )
+-                if ok_sug:
+-                    st.success(f"Suggested Bin: {sug['code']} (Max {sug['max_weight_kg']}kg / {sug['max_volume_m3']}m3)")
+-                else:
+-                    st.error(str(sug))
++                try:
++                    with Session(db_engine) as session:
++                        sug = suggest_putaway_bin(session, sel_task.item_id, sel_task.qty_expected)
++                    st.success(f"Suggested Bin: {sug.code} (Max {sug.max_weight_kg}kg / {sug.max_volume_m3}m3)")
++                except WMSDomainError as exc:
++                    st.error(str(exc))
+         with col_s2:
+-            preferred_bin = scanned_location if scanned_location in storage_locs else sel_task.get("to_location_code")
++            default_to_code = loc_id_to_code.get(sel_task.to_location_id) if sel_task.to_location_id else None
++            preferred_bin = scanned_location if scanned_location in storage_locs else default_to_code
+             bin_idx = storage_locs.index(preferred_bin) if preferred_bin in storage_locs else 0
+             target_bin = st.selectbox("Target Storage Bin", options=storage_locs or [""], index=bin_idx)
+-            if st.button("Confirm Putaway", type="primary"):
+-                ok_cp, cp_res = _api_request(
+-                    "POST",
+-                    api_url,
+-                    "/inbound/putaway/confirm",
+-                    json_body={
+-                        "task_id": sel_task["id"],
+-                        "target_location_code": target_bin,
+-                        "operator_id": operator_id,
+-                    },
+-                )
+-                if ok_cp:
++            if st.button("Confirm Putaway", type="primary") and sel_task.id is not None:
++                try:
++                    with Session(db_engine) as session:
++                        confirm_putaway(
++                            session,
++                            task_id=sel_task.id,
++                            target_location_code=target_bin,
++                            operator_id=operator_id,
++                        )
+                     st.success(f"Putaway completed to {target_bin}!")
+                     st.rerun()
+-                else:
+-                    st.error(str(cp_res))
++                except (WMSDomainError, IntegrityError) as exc:
++                    st.error(str(exc))
+         with col_s3:
+-            ok_tp, task_pdf = _api_fetch_pdf(
+-                api_url,
+-                "/api/labels/carton",
+-                params={
+-                    "sku": sel_task["sku"],
+-                    "lot_no": sel_task.get("lot_no") or "DEFAULT",
+-                    "location_code": target_bin or (sel_task.get("to_location_code") or "-"),
+-                    "qty_text": f"{sel_task['qty_expected']} EA",
+-                },
+-            )
+-            if ok_tp:
++            if sel_item is not None:
++                task_pdf = generate_carton_label_pdf(
++                    item_name=sel_item.name,
++                    sku=sel_item.sku,
++                    lot_no=sel_task.lot_no or "DEFAULT",
++                    location_code=target_bin or (default_to_code or "-"),
++                    qty_text=f"{sel_task.qty_expected} {sel_item.uom}",
++                )
+                 st.download_button(
+@@ -317,3 +377,3 @@
+                     data=task_pdf,
+-                    file_name=f"carton_{sel_task['sku']}_{sel_task.get('lot_no') or 'DEFAULT'}.pdf",
++                    file_name=f"carton_{sel_item.sku}_{sel_task.lot_no or 'DEFAULT'}.pdf",
+                     mime="application/pdf",
+@@ -330,12 +390,34 @@
+ 
+-    bal_params: dict[str, Any] = {}
+-    if filter_sku.strip():
+-        bal_params["sku"] = filter_sku.strip()
+-    if filter_loc.strip():
+-        bal_params["location_code"] = filter_loc.strip()
+-    if filter_lot.strip():
+-        bal_params["lot_no"] = filter_lot.strip()
+-
+-    ok_bal, balances = _api_request("GET", api_url, "/inventory/balances", params=bal_params)
+-    if ok_bal and balances:
++    with Session(db_engine) as session:
++        bal_stmt = (
++            select(InventoryBalance, Item, Location)
++            .join(Item, InventoryBalance.item_id == Item.id)
++            .join(Location, InventoryBalance.location_id == Location.id)
++            .where(InventoryBalance.qty_on_hand > 0)
++            .order_by(Location.code, Item.sku, InventoryBalance.lot_no)
++        )
++        if filter_sku.strip():
++            bal_stmt = bal_stmt.where(Item.sku == filter_sku.strip())
++        if filter_loc.strip():
++            bal_stmt = bal_stmt.where(Location.code == filter_loc.strip())
++        if filter_lot.strip():
++            bal_stmt = bal_stmt.where(InventoryBalance.lot_no == filter_lot.strip())
++
++        balances = [
++            {
++                "sku": item.sku,
++                "item_name": item.name,
++                "uom": item.uom,
++                "location_code": loc.code,
++                "location_type": loc.location_type.value,
++                "lot_no": bal.lot_no,
++                "expiry_date": bal.expiry_date.isoformat() if bal.expiry_date else None,
++                "qty_on_hand": bal.qty_on_hand,
++                "qty_allocated": bal.qty_allocated,
++                "available_qty": bal.available_qty,
++            }
++            for bal, item, loc in session.exec(bal_stmt).all()
++        ]
++
++    if balances:
+         st.dataframe(pd.DataFrame(balances), use_container_width=True, hide_index=True)
+@@ -350,20 +432,16 @@
+             sel_bal = bal_map[sel_bal_label]
+-            ok_c_pdf, c_pdf = _api_fetch_pdf(
+-                api_url,
+-                "/api/labels/carton",
+-                params={
+-                    "sku": sel_bal["sku"],
+-                    "lot_no": sel_bal["lot_no"],
+-                    "location_code": sel_bal["location_code"],
+-                    "qty_text": f"{sel_bal['qty_on_hand']} EA",
+-                    "exp_date": sel_bal.get("expiry_date") or "",
+-                },
++            c_pdf = generate_carton_label_pdf(
++                item_name=sel_bal["item_name"],
++                sku=sel_bal["sku"],
++                lot_no=sel_bal["lot_no"],
++                location_code=sel_bal["location_code"],
++                qty_text=f"{sel_bal['qty_on_hand']} {sel_bal['uom']}",
++                exp_date=sel_bal.get("expiry_date"),
+             )
+-            if ok_c_pdf:
+-                st.download_button(
+-                    label="ดาวน์โหลดฉลาก PDF (Carton Label)",
+-                    data=c_pdf,
+-                    file_name=f"carton_{sel_bal['sku']}_{sel_bal['lot_no']}.pdf",
+-                    mime="application/pdf",
+-                )
++            st.download_button(
++                label="ดาวน์โหลดฉลาก PDF (Carton Label)",
++                data=c_pdf,
++                file_name=f"carton_{sel_bal['sku']}_{sel_bal['lot_no']}.pdf",
++                mime="application/pdf",
++            )
+         with lbl_col2:
+@@ -375,18 +453,11 @@
+             if selected_loc_labels:
+-                ok_l_pdf, l_pdf = _api_fetch_pdf(
+-                    api_url,
+-                    "/api/labels/locations",
+-                    params={"location_codes": ",".join(selected_loc_labels)},
++                l_pdf = generate_location_label_pdf(selected_loc_labels)
++                st.download_button(
++                    label=f"ดาวน์โหลดฉลาก PDF ({len(selected_loc_labels)} พิกัด)",
++                    data=l_pdf,
++                    file_name="warehouse_location_labels.pdf",
++                    mime="application/pdf",
+                 )
+-                if ok_l_pdf:
+-                    st.download_button(
+-                        label=f"ดาวน์โหลดฉลาก PDF ({len(selected_loc_labels)} พิกัด)",
+-                        data=l_pdf,
+-                        file_name="warehouse_location_labels.pdf",
+-                        mime="application/pdf",
+-                    )
+-    elif ok_bal:
++    else:
+         st.info("No matching stock balances found.")
+-    else:
+-        st.error(str(balances))
+ 
+@@ -402,20 +473,19 @@
+                 if st.form_submit_button("Execute Transfer") and t_sku in sku_to_item:
+-                    ok_trf, trf_res = _api_request(
+-                        "POST",
+-                        api_url,
+-                        "/inventory/transfer",
+-                        json_body={
+-                            "item_id": sku_to_item[t_sku]["id"],
+-                            "lot_no": t_lot,
+-                            "from_loc": t_from,
+-                            "to_loc": t_to,
+-                            "qty": int(t_qty),
+-                            "operator_id": operator_id,
+-                        },
+-                    )
+-                    if ok_trf:
++                    target_item = sku_to_item[t_sku]
++                    assert target_item.id is not None
++                    try:
++                        with Session(db_engine) as session:
++                            transfer_stock(
++                                session,
++                                item_id=target_item.id,
++                                lot_no=t_lot,
++                                from_loc=t_from,
++                                to_loc=t_to,
++                                qty=int(t_qty),
++                                operator_id=operator_id,
++                            )
+                         st.success(f"Transferred {t_qty} of {t_sku} from {t_from} -> {t_to}")
+                         st.rerun()
+-                    else:
+-                        st.error(str(trf_res))
++                    except (WMSDomainError, IntegrityError) as exc:
++                        st.error(str(exc))
+ 
+@@ -423,21 +493,39 @@
+         if st.button("Run Ledger Reconciliation", use_container_width=True):
+-            ok_rec, rec_res = _api_request("GET", api_url, "/inventory/reconcile")
+-            if ok_rec and rec_res["is_balanced"]:
+-                st.success(f"100% Balanced ({rec_res['checked_keys']} ledger keys verified)")
+-            elif ok_rec:
+-                st.error(f"Discrepancies found: {rec_res['discrepancies']}")
++            with Session(db_engine) as session:
++                rec_res = reconcile_ledger(session)
++            if rec_res.is_balanced:
++                st.success(f"100% Balanced ({rec_res.checked_keys} ledger keys verified)")
+             else:
+-                st.error(str(rec_res))
++                st.error(f"Discrepancies found: {[asdict(d) for d in rec_res.discrepancies]}")
+ 
+     st.markdown("### Append-Only StockMovement Ledger")
+-    mv_params: dict[str, Any] = {"limit": 200}
+-    if filter_sku.strip():
+-        mv_params["sku"] = filter_sku.strip()
+-    ok_mv, movements = _api_request("GET", api_url, "/inventory/movements", params=mv_params)
+-    if ok_mv and movements:
++    with Session(db_engine) as session:
++        mv_stmt = (
++            select(StockMovement, Item)
++            .join(Item, StockMovement.item_id == Item.id)
++            .order_by(StockMovement.id.desc())
++            .limit(200)
++        )
++        if filter_sku.strip():
++            mv_stmt = mv_stmt.where(Item.sku == filter_sku.strip())
++        movements = [
++            {
++                "id": mv.id,
++                "movement_type": mv.movement_type.value,
++                "sku": item.sku,
++                "lot_no": mv.lot_no,
++                "from_location": loc_id_to_code.get(mv.from_location_id) if mv.from_location_id else None,
++                "to_location": loc_id_to_code.get(mv.to_location_id) if mv.to_location_id else None,
++                "qty": mv.qty,
++                "reference_doc": mv.reference_doc,
++                "operator_id": mv.operator_id,
++                "note": mv.note,
++                "created_at": mv.created_at.isoformat(),
++            }
++            for mv, item in session.exec(mv_stmt).all()
++        ]
++    if movements:
+         st.dataframe(pd.DataFrame(movements), use_container_width=True, hide_index=True)
+-    elif ok_mv:
++    else:
+         st.info("No stock movements recorded yet.")
+-    else:
+-        st.error(str(movements))
+ 
+@@ -459,17 +547,14 @@
+             if st.form_submit_button("Create Outbound Order") and out_sku:
+-                ok_so, so_res = _api_request(
+-                    "POST",
+-                    api_url,
+-                    "/outbound/orders",
+-                    json_body={
+-                        "order_no": so_no,
+-                        "customer_name": customer_name,
+-                        "lines": [{"sku": out_sku, "qty_ordered": int(out_qty)}],
+-                    },
+-                )
+-                if ok_so:
+-                    st.success(f"Created Outbound Order #{so_res['id']} ({so_res['order_no']})")
++                try:
++                    with Session(db_engine) as session:
++                        so_obj = create_outbound_order(
++                            session,
++                            order_no=so_no,
++                            customer_name=customer_name,
++                            lines=[{"sku": out_sku, "qty_ordered": int(out_qty)}],
++                        )
++                    st.success(f"Created Outbound Order #{so_obj.id} ({so_obj.order_no})")
+                     st.rerun()
+-                else:
+-                    st.error(str(so_res))
++                except (WMSDomainError, IntegrityError) as exc:
++                    st.error(str(exc))
+ 
+@@ -477,8 +562,13 @@
+         st.markdown("#### 2. Allocate (FEFO) & Dispatch")
+-        ok_out_orders, out_orders = _api_request("GET", api_url, "/outbound/orders")
+-        out_list = out_orders if ok_out_orders else []
++        with Session(db_engine) as session:
++            out_list = list(session.exec(select(OutboundOrder).order_by(OutboundOrder.id.desc())).all())
+         if out_list:
+-            order_map = {f"#{o['id']} - {o['order_no']} ({o['status']})": o for o in out_list}
++            order_map = {
++                f"#{o.id} - {o.order_no} ({o.status.value})": o
++                for o in out_list
++                if o.id is not None
++            }
+             selected_so_label = st.selectbox("Select Outbound Order", options=list(order_map.keys()))
+             sel_so = order_map[selected_so_label]
++            assert sel_so.id is not None
+ 
+@@ -487,36 +577,47 @@
+                 if st.button("Allocate Stock (FEFO)", use_container_width=True):
+-                    ok_al, al_res = _api_request(
+-                        "POST",
+-                        api_url,
+-                        f"/outbound/orders/{sel_so['id']}/allocate",
+-                        json_body={"operator_id": operator_id},
+-                    )
+-                    if ok_al:
+-                        st.success(f"Order status: {al_res['status']} ({len(al_res['pick_tasks'])} pick tasks)")
++                    try:
++                        with Session(db_engine) as session:
++                            al_res = allocate_order(session, sel_so.id, operator_id)
++                        st.success(f"Order status: {al_res.status.value} ({len(al_res.pick_tasks)} pick tasks)")
+                         st.rerun()
+-                    else:
+-                        st.error(str(al_res))
++                    except (WMSDomainError, IntegrityError) as exc:
++                        st.error(str(exc))
+             with b2:
+                 if st.button("Dispatch Order", type="primary", use_container_width=True):
+-                    ok_dp, dp_res = _api_request(
+-                        "POST",
+-                        api_url,
+-                        f"/outbound/orders/{sel_so['id']}/dispatch",
+-                        json_body={"operator_id": operator_id},
+-                    )
+-                    if ok_dp:
+-                        st.success(f"Dispatched {dp_res['total_dispatched_qty']} units!")
++                    try:
++                        with Session(db_engine) as session:
++                            dp_res = dispatch_order(
++                                session,
++                                outbound_order_id=sel_so.id,
++                                operator_id=operator_id,
++                            )
++                        st.success(f"Dispatched {dp_res.total_dispatched_qty} units!")
+                         st.rerun()
+-                    else:
+-                        st.error(str(dp_res))
++                    except (WMSDomainError, IntegrityError) as exc:
++                        st.error(str(exc))
+ 
+             st.markdown("#### 3. Optimized Pick Path (Zone -> Aisle -> Rack -> Level -> Bin)")
+-            ok_pl, pick_list = _api_request("GET", api_url, f"/outbound/orders/{sel_so['id']}/pick-list")
+-            if ok_pl and pick_list:
+-                st.dataframe(pd.DataFrame(pick_list), use_container_width=True, hide_index=True)
+-                open_picks = [t for t in pick_list if t["status"] == "OPEN"]
++            with Session(db_engine) as session:
++                pick_tasks = get_optimized_pick_list(session, sel_so.id)
++            if pick_tasks:
++                pick_rows = [
++                    {
++                        "id": t.id,
++                        "task_no": t.task_no,
++                        "from_location_code": loc_id_to_code.get(t.from_location_id) if t.from_location_id else None,
++                        "sku": item_id_to_item[t.item_id].sku if t.item_id in item_id_to_item else "",
++                        "barcode": item_id_to_item[t.item_id].barcode if t.item_id in item_id_to_item else "",
++                        "lot_no": t.lot_no,
++                        "qty_expected": t.qty_expected,
++                        "qty_completed": t.qty_completed,
++                        "status": t.status.value,
++                    }
++                    for t in pick_tasks
++                ]
++                st.dataframe(pd.DataFrame(pick_rows), use_container_width=True, hide_index=True)
++                open_picks = [r for r in pick_rows if r["status"] == TaskStatus.OPEN.value]
+                 if open_picks:
+                     pick_labels = [
+-                        f"#{t['id']} | {t['from_location_code']} | {t['sku']} (Lot {t['lot_no']}) target={t['qty_expected']}"
+-                        for t in open_picks
++                        f"#{r['id']} | {r['from_location_code']} | {r['sku']} (Lot {r['lot_no']}) target={r['qty_expected']}"
++                        for r in open_picks
+                     ]
+@@ -525,7 +626,7 @@
+                     if pick_scan is not None:
+-                        for idx, t in enumerate(open_picks):
++                        for idx, r in enumerate(open_picks):
+                             if (
+-                                (pick_scan.location_code and t["from_location_code"] == pick_scan.location_code)
+-                                or (pick_scan.sku and t["sku"] == pick_scan.sku)
+-                                or (pick_scan.item_code and t["barcode"] == pick_scan.item_code)
++                                (pick_scan.location_code and r["from_location_code"] == pick_scan.location_code)
++                                or (pick_scan.sku and r["sku"] == pick_scan.sku)
++                                or (pick_scan.item_code and r["barcode"] == pick_scan.item_code)
+                             ):
+@@ -548,20 +649,18 @@
+                     if st.button("Confirm Pick"):
+-                        ok_pk, pk_res = _api_request(
+-                            "POST",
+-                            api_url,
+-                            "/outbound/pick/confirm",
+-                            json_body={
+-                                "task_id": sel_pick["id"],
+-                                "picked_qty": int(picked_qty),
+-                                "operator_id": operator_id,
+-                            },
+-                        )
+-                        if ok_pk:
++                        try:
++                            with Session(db_engine) as session:
++                                pk_res = confirm_pick(
++                                    session,
++                                    task_id=int(sel_pick["id"]),
++                                    picked_qty=int(picked_qty),
++                                    operator_id=operator_id,
++                                )
+                             st.success(
+-                                f"Pick recorded: Task={pk_res['task']['status']}, Order={pk_res['order']['status']}"
++                                f"Pick recorded: Task={pk_res.task.status.value}, "
++                                f"Order={pk_res.order.status.value}"
+                             )
+                             st.rerun()
+-                        else:
+-                            st.error(str(pk_res))
+-            elif ok_pl:
++                        except (WMSDomainError, IntegrityError) as exc:
++                            st.error(str(exc))
++            else:
+                 st.info("No pick tasks yet. Click 'Allocate Stock (FEFO)' first.")
+@@ -591,31 +690,40 @@
+             )
+-            if st.form_submit_button("Generate Blind Count Task"):
+-                ok_cc, cc_res = _api_request(
+-                    "POST",
+-                    api_url,
+-                    "/cycle-counts/tasks",
+-                    json_body={"location_code": cc_loc},
+-                )
+-                if ok_cc:
+-                    st.success(f"Created {len(cc_res)} blind count task(s) for {cc_loc}")
++            if st.form_submit_button("Generate Blind Count Task") and cc_loc:
++                try:
++                    with Session(db_engine) as session:
++                        created_views = create_count_task(session, cc_loc)
++                    st.success(f"Created {len(created_views)} blind count task(s) for {cc_loc}")
+                     st.rerun()
+-                else:
+-                    st.error(str(cc_res))
+-
+-        ok_open_cc, open_cc_tasks = _api_request("GET", api_url, "/cycle-counts/tasks/open")
+-        open_cc_list = open_cc_tasks if ok_open_cc else []
+-        if open_cc_list:
+-            st.dataframe(pd.DataFrame(open_cc_list), use_container_width=True, hide_index=True)
++                except (WMSDomainError, IntegrityError) as exc:
++                    st.error(str(exc))
++
++        with Session(db_engine) as session:
++            open_cc_views = list_blind_open_tasks(session)
++        if open_cc_views:
++            open_cc_rows = [
++                {
++                    "task_id": v.task_id,
++                    "count_no": v.count_no,
++                    "location_code": v.location_code,
++                    "sku": v.sku,
++                    "item_name": v.item_name,
++                    "barcode": v.barcode,
++                    "lot_no": v.lot_no,
++                    "status": v.status.value,
++                }
++                for v in open_cc_views
++            ]
++            st.dataframe(pd.DataFrame(open_cc_rows), use_container_width=True, hide_index=True)
+             cc_labels = [
+-                f"#{t['task_id']} {t['count_no']} | {t['location_code']} | {t['sku']} (Lot {t['lot_no']})"
+-                for t in open_cc_list
++                f"#{r['task_id']} {r['count_no']} | {r['location_code']} | {r['sku']} (Lot {r['lot_no']})"
++                for r in open_cc_rows
+             ]
+-            cc_map = dict(zip(cc_labels, open_cc_list))
++            cc_map = dict(zip(cc_labels, open_cc_rows))
+             default_cc_idx = 0
+             if cc_scan is not None:
+-                for idx, t in enumerate(open_cc_list):
++                for idx, r in enumerate(open_cc_rows):
+                     if (
+-                        (cc_scan.location_code and t["location_code"] == cc_scan.location_code)
+-                        or (cc_scan.sku and t["sku"] == cc_scan.sku)
+-                        or (cc_scan.item_code and t["barcode"] == cc_scan.item_code)
++                        (cc_scan.location_code and r["location_code"] == cc_scan.location_code)
++                        or (cc_scan.sku and r["sku"] == cc_scan.sku)
++                        or (cc_scan.item_code and r["barcode"] == cc_scan.item_code)
+                     ):
+@@ -632,15 +740,14 @@
+             if st.button("Submit Physical Count"):
+-                ok_sub, sub_res = _api_request(
+-                    "POST",
+-                    api_url,
+-                    f"/cycle-counts/tasks/{sel_cc['task_id']}/submit",
+-                    json_body={"counted_qty": int(counted_qty), "operator_id": operator_id},
+-                )
+-                if ok_sub:
+-                    st.success(
+-                        f"Submitted! Status={sub_res['status']}, Variance={sub_res['variance']}"
+-                    )
++                try:
++                    with Session(db_engine) as session:
++                        sub_res = submit_count(
++                            session,
++                            task_id=int(sel_cc["task_id"]),
++                            counted_qty=int(counted_qty),
++                            operator_id=operator_id,
++                        )
++                    st.success(f"Submitted! Status={sub_res.status.value}, Variance={sub_res.variance}")
+                     st.rerun()
+-                else:
+-                    st.error(str(sub_res))
++                except (WMSDomainError, IntegrityError) as exc:
++                    st.error(str(exc))
+         else:
+@@ -650,9 +757,24 @@
+         st.markdown("#### Supervisor View — Pending Variance Approvals")
+-        ok_pend, pending_list = _api_request("GET", api_url, "/cycle-counts/tasks/pending-approval")
+-        pend_tasks = pending_list if ok_pend else []
++        with Session(db_engine) as session:
++            pend_tasks = list_pending_approval_tasks(session)
+         if pend_tasks:
+-            st.dataframe(pd.DataFrame(pend_tasks), use_container_width=True, hide_index=True)
++            pend_rows = [
++                {
++                    "task_id": t.id,
++                    "count_no": t.count_no,
++                    "location_code": loc_id_to_code.get(t.location_id, str(t.location_id)),
++                    "sku": item_id_to_item[t.item_id].sku if t.item_id in item_id_to_item else str(t.item_id),
++                    "lot_no": t.lot_no,
++                    "system_qty": t.system_qty,
++                    "counted_qty": t.counted_qty,
++                    "variance": t.variance,
++                    "operator_id": t.operator_id,
++                }
++                for t in pend_tasks
++                if t.id is not None
++            ]
++            st.dataframe(pd.DataFrame(pend_rows), use_container_width=True, hide_index=True)
+             pend_map = {
+-                f"#{t['task_id']} {t['count_no']} | {t['location_code']} | {t['sku']} | Var={t['variance']:+d}": t
+-                for t in pend_tasks
++                f"#{r['task_id']} {r['count_no']} | {r['location_code']} | {r['sku']} | Var={r['variance']:+d}": r
++                for r in pend_rows
+             }
+@@ -661,13 +783,13 @@
+             if st.button("Approve Variance & Adjust Ledger", type="primary"):
+-                ok_app, app_res = _api_request(
+-                    "POST",
+-                    api_url,
+-                    f"/cycle-counts/tasks/{sel_pend['task_id']}/approve",
+-                    json_body={"supervisor_id": supervisor_id},
+-                )
+-                if ok_app:
+-                    st.success(f"Approved! Task {app_res['task']['count_no']} adjusted and completed.")
++                try:
++                    with Session(db_engine) as session:
++                        app_res = approve_count_variance(
++                            session,
++                            task_id=int(sel_pend["task_id"]),
++                            supervisor_id=supervisor_id,
++                        )
++                    st.success(f"Approved! Task {app_res.task.count_no} adjusted and completed.")
+                     st.rerun()
+-                else:
+-                    st.error(str(app_res))
++                except (WMSDomainError, IntegrityError) as exc:
++                    st.error(str(exc))
+         else:
+--- a/.streamlit/secrets.toml.example
++++ b/.streamlit/secrets.toml.example
+@@ -1,3 +1,7 @@
+-# Copy this file to .streamlit/secrets.toml locally or paste into Streamlit Community Cloud -> App Settings -> Secrets
++# Paste into Streamlit Community Cloud -> App Settings -> Secrets (or copy to .streamlit/secrets.toml locally)
++# Standalone Streamlit Cloud mode calls engine/ directly — only DATABASE_URL is required!
+ DATABASE_URL = "[REDACTED_SECRET]
+-API_BASE_URL = "https://your-wms-api.onrender.com"
++DB_SSLMODE = "require"
++
++# Optional: only needed if hosting FastAPI separately on Render for external API clients
++# API_BASE_URL = "https://your-wms-api.onrender.com"
+--- a/docs/DEPLOYMENT.md
++++ b/docs/DEPLOYMENT.md
+@@ -2,6 +2,6 @@
+ 
+-คู่มือนี้สรุปขั้นตอนการนำ **WMS Core System** ขึ้นระบบ Cloud ฟรี/Production-Ready ด้วยสถาปัตยกรรม 3 ชั้น:
++คู่มือนี้สรุปขั้นตอนการนำ **WMS Core System** ขึ้น **Streamlit Community Cloud** โดยตรง (**ไม่ต้องเปิด Render แยก** เพราะ `ui/app.py` เรียกใช้ `engine/` และ `init_db()` โดยตรง):
+ 1. **Database:** PostgreSQL บน **Supabase** หรือ **Neon** (`sslmode=require` + Row-Level Locking `FOR UPDATE`)
+-2. **Backend API:** **FastAPI** บน **Render** (ผ่าน `Dockerfile` และ `render.yaml`)
+-3. **Frontend UI:** **Streamlit** บน **Streamlit Community Cloud** (รองรับกล้องมือถือสแกน Barcode/QR และดาวน์โหลดฉลาก PDF ภาษาไทย)
++2. **All-in-One Web App (แนะนำ):** **Streamlit** บน **Streamlit Community Cloud** (`ui/app.py`) — เรียก `engine/` ตรง, สร้างตาราง `init_db()` อัตโนมัติ, มีปุ่ม **"สร้างข้อมูลจำลอง (Seed Demo Data)"** บน Sidebar, รองรับกล้องมือถือสแกน Barcode/QR และดาวน์โหลดฉลาก PDF ภาษาไทย
++3. **Optional REST API:** หากต้องการเปิด FastAPI แยกให้ระบบภายนอกเรียกใช้ สามารถ Deploy `api/main.py` บน **Render** ผ่าน `Dockerfile` และ `render.yaml` เสริมได้
+ 

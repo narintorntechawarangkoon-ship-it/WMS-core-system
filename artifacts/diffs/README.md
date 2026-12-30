@@ -1,5 +1,7 @@
 # Unified Diffs Index (`-U1`)
 
+- 2026-12-30 — [Diff: `streamlit_standalone_direct_engine` (3 file(s), 1042 lines, backup `20261230T023358474565Z_streamlit_cloud_standalone_direct_engine`)](./2026-12-30/streamlit_standalone_direct_engine.diff)
+
 - 2026-12-29 — [Diff: `fix_ui_syspath_streamlit_cloud` (2 file(s), 25 lines, backup `20261229T135922201958Z_fix_ui_syspath_streamlit_cloud`)](./2026-12-29/fix_ui_syspath_streamlit_cloud.diff)
 
 - 2026-12-29 — [Diff: `phase6_barcode_pdf_cloud` (5 file(s), 478 lines, backup `20261229T104937398850Z_phase6_barcode_pdf_cloud`)](./2026-12-29/phase6_barcode_pdf_cloud.diff)

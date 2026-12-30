@@ -1,9 +1,9 @@
 # Cloud Deployment Guide — WMS Core System (`v1.1.0`)
 
-คู่มือนี้สรุปขั้นตอนการนำ **WMS Core System** ขึ้นระบบ Cloud ฟรี/Production-Ready ด้วยสถาปัตยกรรม 3 ชั้น:
+คู่มือนี้สรุปขั้นตอนการนำ **WMS Core System** ขึ้น **Streamlit Community Cloud** โดยตรง (**ไม่ต้องเปิด Render แยก** เพราะ `ui/app.py` เรียกใช้ `engine/` และ `init_db()` โดยตรง):
 1. **Database:** PostgreSQL บน **Supabase** หรือ **Neon** (`sslmode=require` + Row-Level Locking `FOR UPDATE`)
-2. **Backend API:** **FastAPI** บน **Render** (ผ่าน `Dockerfile` และ `render.yaml`)
-3. **Frontend UI:** **Streamlit** บน **Streamlit Community Cloud** (รองรับกล้องมือถือสแกน Barcode/QR และดาวน์โหลดฉลาก PDF ภาษาไทย)
+2. **All-in-One Web App (แนะนำ):** **Streamlit** บน **Streamlit Community Cloud** (`ui/app.py`) — เรียก `engine/` ตรง, สร้างตาราง `init_db()` อัตโนมัติ, มีปุ่ม **"สร้างข้อมูลจำลอง (Seed Demo Data)"** บน Sidebar, รองรับกล้องมือถือสแกน Barcode/QR และดาวน์โหลดฉลาก PDF ภาษาไทย
+3. **Optional REST API:** หากต้องการเปิด FastAPI แยกให้ระบบภายนอกเรียกใช้ สามารถ Deploy `api/main.py` บน **Render** ผ่าน `Dockerfile` และ `render.yaml` เสริมได้
 
 ---
 

@@ -1,8 +1,8 @@
 {
   "schema_version": "1.2.0",
-  "saved_at": "2026-12-29T14:00:41.720617Z",
+  "saved_at": "2026-12-30T02:36:05.672349Z",
   "project": "WMS-core-system",
-  "active_objective": "Fix Streamlit Cloud sys.path Import in ui/app.py",
+  "active_objective": "Streamlit Community Cloud Standalone Direct-Engine Refactor",
   "status": "COMPLETED",
   "key_decisions": [],
   "touched_files": [],

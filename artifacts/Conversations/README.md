@@ -1,5 +1,7 @@
 # Conversations Vault
 
+- 2026-12-30 — [👑 @lead]: [Streamlit Community Cloud Standalone Direct-Engine Refactor](./2026-12-30/20261230_conversations.md) — ปรับ ui/app.py ให้เรียก engine/ โดยตรงครบ 5 แท็บ (ไม่ยิง localhost:8000), คง ROOT_DIR ใน sys.path, ซิงก์ st.secrets DATABASE_URL, เรียก init_db() ตอนเปิดแอป + ปุ่มสร้างข้อมูลจำลอง (Seed Demo Data) บน Sidebar, ตรวจ requirements.txt/packages.txt, ทดสอบ pytest -v ผ่าน 37/37 (100%) และ push ขึ้น origin/main
+
 - 2026-12-29 — [👑 @lead]: [Fix Streamlit Cloud sys.path Import in ui/app.py](./2026-12-29/20261229_conversations.md) — เพิ่ม ROOT_DIR เข้า sys.path ด้านบนสุดของ ui/app.py และ ui/components/scanner.py, ตรวจ __init__.py ครบ, ทดสอบ runpy จากโฟลเดอร์ ui/ และ pytest -v ผ่าน 36/36 (100%) และ push ขึ้น origin/main
 
 - 2026-12-29 — [👑 @lead]: [Phase 6 Mobile Barcode/QR Scanner, Thai PDF Labels & Cloud Deployment (v1.1.0)](./2026-12-29/20261229_conversations.md) — สร้าง engine/barcode_service.py (zxing-cpp + Pillow), ui/components/scanner.py, engine/label_service.py (Sarabun Thai PDF 100x75mm & 100x50mm), เพิ่ม Label API Endpoints + UI Integration, อัปเกรด engine/database.py (PostgreSQL/Supabase/Neon + tomllib secrets), สร้าง engine/init_cloud_db.py, Dockerfile, render.yaml, packages.txt, .env.example, .streamlit/secrets.toml.example, docs/DEPLOYMENT.md, ทดสอบ pytest -v ผ่าน 36/36 (100%), ติด tag v1.1.0 และ push origin main --tags
