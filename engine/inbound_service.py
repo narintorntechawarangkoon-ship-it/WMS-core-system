@@ -290,6 +290,7 @@ def confirm_putaway(
     target_location_code: str,
     operator_id: str,
     qty: Optional[int] = None,
+    commit: bool = True,
 ) -> PutawayResult:
     try:
         with session.begin_nested():
@@ -364,10 +365,13 @@ def confirm_putaway(
             session.add(task)
             session.flush()
 
-        session.commit()
-        session.refresh(movement)
-        session.refresh(task)
+        if commit:
+            session.commit()
+            session.refresh(movement)
+            session.refresh(task)
         return PutawayResult(movement=movement, task=task)
     except Exception:
-        session.rollback()
+        if commit:
+            session.rollback()
         raise
+

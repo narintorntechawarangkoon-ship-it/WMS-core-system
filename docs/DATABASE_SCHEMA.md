@@ -147,6 +147,8 @@ erDiagram
 | `TaskType` | `RECEIVE`, `PUTAWAY`, `PICK`, `TRANSFER`, `CYCLE_COUNT` | `warehouse_tasks.task_type` |
 | `TaskStatus` | `OPEN`, `IN_PROGRESS`, `COMPLETED`, `SHORT_PICKED`, `CANCELLED` | `warehouse_tasks.status` |
 | `CycleCountStatus` | `OPEN`, `PENDING_APPROVAL`, `COMPLETED`, `CANCELLED` | `cycle_count_tasks.status` |
+| `WcsMissionType` | `STORE`, `RETRIEVE` | `wcs_missions.mission_type` |
+| `WcsMissionStatus` | `QUEUED`, `IN_TRANSIT`, `COMPLETED`, `FAULT`, `CANCELLED` | `wcs_missions.status` |
 
 ---
 
@@ -230,6 +232,7 @@ Immutable audit log of every stock mutation. Historical rows are never updated o
 - **`outbound_order_lines` (`OutboundOrderLine`):** `outbound_order_id` (`FK`), `item_id` (`FK`), `qty_ordered` (`CHECK > 0`), `qty_allocated` (`CHECK >= 0 AND <= qty_ordered`), `qty_picked` (`CHECK >= 0 AND <= qty_allocated`).
 - **`warehouse_tasks` (`WarehouseTask`):** `task_no` (`UNIQUE`), `task_type` (`TaskType`), `status` (`TaskStatus`: `OPEN`, `IN_PROGRESS`, `COMPLETED`, `SHORT_PICKED`, `CANCELLED`), `item_id` (`FK`), `lot_no`, `from_location_id` (`FK`), `to_location_id` (`FK`), `qty_expected` (`CHECK > 0`), `qty_completed` (`CHECK >= 0 AND <= qty_expected`), `inbound_order_id` (`FK`), `outbound_order_id` (`FK`), `operator_id`, `created_at`, `updated_at`.
 - **`cycle_count_tasks` (`CycleCountTask`):** `count_no` (`UNIQUE`), `location_id` (`FK`), `item_id` (`FK`), `lot_no`, `status` (`CycleCountStatus`: `OPEN`, `PENDING_APPROVAL`, `COMPLETED`, `CANCELLED`), `system_qty` (`CHECK >= 0`, hidden from blind API DTOs), `counted_qty` (`NULLABLE`, `CHECK >= 0`), `variance`, `operator_id`, `supervisor_id`, `note`, `approved_at`, `created_at`, `updated_at`.
+- **`wcs_missions` (`WcsMission`):** `mission_no` (`UNIQUE`, e.g., `MSN-2026-0001`), `wms_task_id` (`FK -> warehouse_tasks.id`), `mission_type` (`WcsMissionType`: `STORE`, `RETRIEVE`), `crane_id`, `item_id` (`FK -> items.id`), `lot_no`, `qty` (`CHECK > 0`), `from_location_code`, `to_location_code`, 3D physical coordinates (`from_x`, `from_y`, `from_z`, `to_x`, `to_y`, `to_z`), `estimated_cycle_sec` (`CHECK >= 0`), `status` (`WcsMissionStatus`: `QUEUED`, `IN_TRANSIT`, `COMPLETED`, `FAULT`, `CANCELLED`), `error_code`, `error_message`, `created_at`, `started_at`, `completed_at`.
 
 ---
 

@@ -58,9 +58,25 @@ from engine.models import (
     TaskStatus,
     TaskType,
     WarehouseTask,
+    WcsMission,
+    WcsMissionStatus,
+    WcsMissionType,
 )
 from engine.outbound_service import confirm_pick, dispatch_order, get_optimized_pick_list
 from engine.seed import seed_data
+from engine.wcs_service import (
+    DEFAULT_CRANE_VX,
+    DEFAULT_CRANE_VY,
+    DEFAULT_FORK_CYCLE_SEC,
+    complete_mission,
+    enqueue_mission_from_task,
+    get_3d_warehouse_snapshot,
+    get_next_mission,
+    list_missions,
+    report_mission_fault,
+    retry_faulted_mission,
+    start_mission,
+)
 
 
 @asynccontextmanager
@@ -71,7 +87,7 @@ async def lifespan(_app: FastAPI):
 
 app = FastAPI(
     title="WMS Core System API",
-    version="1.0.0",
+    version="1.2.0",
     lifespan=lifespan,
 )
 
@@ -960,4 +976,147 @@ def api_location_labels_pdf(
         media_type="application/pdf",
         headers={"Content-Disposition": 'inline; filename="location_labels.pdf"'},
     )
+
+
+class EnqueueWcsMissionRequest(BaseModel):
+    target_location_code: Optional[str] = None
+    vx: float = Field(default=DEFAULT_CRANE_VX, gt=0)
+    vy: float = Field(default=DEFAULT_CRANE_VY, gt=0)
+    fork_cycle_sec: float = Field(default=DEFAULT_FORK_CYCLE_SEC, ge=0)
+
+
+class CompleteWcsMissionRequest(BaseModel):
+    operator_id: str = "WCS-AUTO"
+
+
+class FaultWcsMissionRequest(BaseModel):
+    error_code: str = Field(min_length=1)
+    error_message: str = ""
+
+
+def _serialize_wcs_mission(session: Session, mission: WcsMission) -> dict:
+    item = session.get(Item, mission.item_id)
+    return {
+        "id": mission.id,
+        "mission_no": mission.mission_no,
+        "wms_task_id": mission.wms_task_id,
+        "mission_type": mission.mission_type.value,
+        "crane_id": mission.crane_id,
+        "item_id": mission.item_id,
+        "sku": item.sku if item is not None else "",
+        "item_name": item.name if item is not None else "",
+        "lot_no": mission.lot_no,
+        "qty": mission.qty,
+        "from_location_code": mission.from_location_code,
+        "to_location_code": mission.to_location_code,
+        "from_x": mission.from_x,
+        "from_y": mission.from_y,
+        "from_z": mission.from_z,
+        "to_x": mission.to_x,
+        "to_y": mission.to_y,
+        "to_z": mission.to_z,
+        "estimated_cycle_sec": mission.estimated_cycle_sec,
+        "status": mission.status.value,
+        "error_code": mission.error_code,
+        "error_message": mission.error_message,
+        "created_at": mission.created_at.isoformat() if mission.created_at else None,
+        "started_at": mission.started_at.isoformat() if mission.started_at else None,
+        "completed_at": mission.completed_at.isoformat() if mission.completed_at else None,
+    }
+
+
+@app.get("/api/wcs/snapshot")
+def api_wcs_snapshot(
+    as_of_date: Optional[date] = None,
+    session: Session = Depends(get_db_session),
+) -> dict:
+    return get_3d_warehouse_snapshot(session, as_of_date=as_of_date)
+
+
+@app.get("/api/wcs/missions")
+def api_list_wcs_missions(
+    status_filter: Optional[WcsMissionStatus] = Query(default=None, alias="status"),
+    crane_id: Optional[str] = None,
+    session: Session = Depends(get_db_session),
+) -> List[dict]:
+    missions = list_missions(
+        session,
+        status_filter=status_filter,
+        crane_id=crane_id,
+    )
+    return [_serialize_wcs_mission(session, m) for m in missions]
+
+
+@app.get("/api/wcs/missions/next")
+def api_next_wcs_mission(
+    crane_id: Optional[str] = None,
+    session: Session = Depends(get_db_session),
+) -> Optional[dict]:
+    mission = get_next_mission(session, crane_id=crane_id)
+    if mission is None:
+        return None
+    return _serialize_wcs_mission(session, mission)
+
+
+@app.post("/api/wcs/missions/from-task/{task_id}", status_code=status.HTTP_201_CREATED)
+def api_enqueue_wcs_mission(
+    task_id: int,
+    payload: Optional[EnqueueWcsMissionRequest] = None,
+    session: Session = Depends(get_db_session),
+) -> dict:
+    req = payload or EnqueueWcsMissionRequest()
+    mission = enqueue_mission_from_task(
+        session,
+        wms_task_id=task_id,
+        target_location_code=req.target_location_code,
+        vx=req.vx,
+        vy=req.vy,
+        fork_cycle_sec=req.fork_cycle_sec,
+    )
+    return _serialize_wcs_mission(session, mission)
+
+
+@app.post("/api/wcs/missions/{mission_id}/ack", status_code=status.HTTP_200_OK)
+def api_ack_wcs_mission(
+    mission_id: int,
+    session: Session = Depends(get_db_session),
+) -> dict:
+    mission = start_mission(session, mission_id)
+    return _serialize_wcs_mission(session, mission)
+
+
+@app.post("/api/wcs/missions/{mission_id}/complete", status_code=status.HTTP_200_OK)
+def api_complete_wcs_mission(
+    mission_id: int,
+    payload: Optional[CompleteWcsMissionRequest] = None,
+    session: Session = Depends(get_db_session),
+) -> dict:
+    req = payload or CompleteWcsMissionRequest()
+    mission = complete_mission(session, mission_id, operator_id=req.operator_id)
+    return _serialize_wcs_mission(session, mission)
+
+
+@app.post("/api/wcs/missions/{mission_id}/fault", status_code=status.HTTP_200_OK)
+def api_fault_wcs_mission(
+    mission_id: int,
+    payload: FaultWcsMissionRequest,
+    session: Session = Depends(get_db_session),
+) -> dict:
+    mission = report_mission_fault(
+        session,
+        mission_id,
+        error_code=payload.error_code,
+        error_message=payload.error_message,
+    )
+    return _serialize_wcs_mission(session, mission)
+
+
+@app.post("/api/wcs/missions/{mission_id}/retry", status_code=status.HTTP_200_OK)
+def api_retry_wcs_mission(
+    mission_id: int,
+    session: Session = Depends(get_db_session),
+) -> dict:
+    mission = retry_faulted_mission(session, mission_id)
+    return _serialize_wcs_mission(session, mission)
+
 

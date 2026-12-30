@@ -120,6 +120,7 @@ def confirm_pick(
     operator_id: str,
     staging_location_code: Optional[str] = None,
     note: Optional[str] = None,
+    commit: bool = True,
 ) -> PickResult:
     try:
         with session.begin_nested():
@@ -247,15 +248,16 @@ def confirm_pick(
 
             session.flush()
 
-        session.commit()
-        session.refresh(task)
-        session.refresh(order)
-        if pick_movement is not None:
-            session.refresh(pick_movement)
-        if deallocate_movement is not None:
-            session.refresh(deallocate_movement)
-        if discrepancy_task is not None:
-            session.refresh(discrepancy_task)
+        if commit:
+            session.commit()
+            session.refresh(task)
+            session.refresh(order)
+            if pick_movement is not None:
+                session.refresh(pick_movement)
+            if deallocate_movement is not None:
+                session.refresh(deallocate_movement)
+            if discrepancy_task is not None:
+                session.refresh(discrepancy_task)
 
         return PickResult(
             task=task,
@@ -265,8 +267,10 @@ def confirm_pick(
             discrepancy_task=discrepancy_task,
         )
     except Exception:
-        session.rollback()
+        if commit:
+            session.rollback()
         raise
+
 
 
 def dispatch_order(

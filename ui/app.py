@@ -55,9 +55,23 @@ from engine.models import (
     TaskStatus,
     TaskType,
     WarehouseTask,
+    WcsMissionStatus,
 )
 from engine.outbound_service import confirm_pick, dispatch_order, get_optimized_pick_list
 from engine.seed import seed_data
+from engine.wcs_service import (
+    DEFAULT_CRANE_VX,
+    DEFAULT_CRANE_VY,
+    DEFAULT_FORK_CYCLE_SEC,
+    complete_mission,
+    enqueue_mission_from_task,
+    get_3d_warehouse_snapshot,
+    list_missions,
+    report_mission_fault,
+    retry_faulted_mission,
+    start_mission,
+)
+from ui.components.asrs_3d import render_asrs_3d_scene
 from ui.components.scanner import render_barcode_scanner
 
 
@@ -170,7 +184,7 @@ loc_id_to_code = {loc.id: loc.code for loc in locs_list if loc.id is not None}
 receiving_locs = [loc.code for loc in locs_list if loc.location_type == LocationType.RECEIVING]
 storage_locs = [loc.code for loc in locs_list if loc.location_type == LocationType.STORAGE]
 
-tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(
+tab1, tab2, tab3, tab4, tab5, tab6, tab7 = st.tabs(
     [
         "KPI Dashboard & Alerts",
         "Inbound & Putaway",
@@ -178,6 +192,7 @@ tab1, tab2, tab3, tab4, tab5, tab6 = st.tabs(
         "Outbound Picking & Dispatch",
         "Blind Cycle Count",
         "Master Data",
+        "AS/RS 3D Digital Twin & WCS",
     ]
 )
 
@@ -398,6 +413,21 @@ with tab2:
                             operator_id=operator_id,
                         )
                     st.success(f"Putaway completed to {target_bin}!")
+                    st.rerun()
+                except (WMSDomainError, IntegrityError) as exc:
+                    st.error(str(exc))
+            if st.button("ส่งเข้าคิว AS/RS แทนการทำด้วยมือ", key="putaway_enqueue_wcs") and sel_task.id is not None:
+                try:
+                    with Session(db_engine) as session:
+                        msn = enqueue_mission_from_task(
+                            session,
+                            wms_task_id=sel_task.id,
+                            target_location_code=target_bin or None,
+                        )
+                    st.success(
+                        f"ส่งเข้าคิว AS/RS สำเร็จ: {msn.mission_no} "
+                        f"({msn.from_location_code} -> {msn.to_location_code}) — สลับไปแท็บ AS/RS 3D เพื่อสั่งเครนวิ่งได้ทันที"
+                    )
                     st.rerun()
                 except (WMSDomainError, IntegrityError) as exc:
                     st.error(str(exc))
@@ -684,22 +714,39 @@ with tab4:
                         value=int(sel_pick["qty_expected"]),
                         step=1,
                     )
-                    if st.button("Confirm Pick"):
-                        try:
-                            with Session(db_engine) as session:
-                                pk_res = confirm_pick(
-                                    session,
-                                    task_id=int(sel_pick["id"]),
-                                    picked_qty=int(picked_qty),
-                                    operator_id=operator_id,
+                    pk_btn1, pk_btn2 = st.columns(2)
+                    with pk_btn1:
+                        if st.button("Confirm Pick", use_container_width=True):
+                            try:
+                                with Session(db_engine) as session:
+                                    pk_res = confirm_pick(
+                                        session,
+                                        task_id=int(sel_pick["id"]),
+                                        picked_qty=int(picked_qty),
+                                        operator_id=operator_id,
+                                    )
+                                st.success(
+                                    f"Pick recorded: Task={pk_res.task.status.value}, "
+                                    f"Order={pk_res.order.status.value}"
                                 )
-                            st.success(
-                                f"Pick recorded: Task={pk_res.task.status.value}, "
-                                f"Order={pk_res.order.status.value}"
-                            )
-                            st.rerun()
-                        except (WMSDomainError, IntegrityError) as exc:
-                            st.error(str(exc))
+                                st.rerun()
+                            except (WMSDomainError, IntegrityError) as exc:
+                                st.error(str(exc))
+                    with pk_btn2:
+                        if st.button("ส่งเข้าคิว AS/RS แทนการทำด้วยมือ", key="pick_enqueue_wcs", use_container_width=True):
+                            try:
+                                with Session(db_engine) as session:
+                                    msn = enqueue_mission_from_task(
+                                        session,
+                                        wms_task_id=int(sel_pick["id"]),
+                                    )
+                                st.success(
+                                    f"ส่งเข้าคิว AS/RS สำเร็จ: {msn.mission_no} "
+                                    f"({msn.from_location_code} -> {msn.to_location_code})"
+                                )
+                                st.rerun()
+                            except (WMSDomainError, IntegrityError) as exc:
+                                st.error(str(exc))
             else:
                 st.info("No pick tasks yet. Click 'Allocate Stock (FEFO)' first.")
         else:
@@ -985,4 +1032,221 @@ with tab6:
         st.dataframe(pd.DataFrame(loc_rows), use_container_width=True, hide_index=True)
     else:
         st.info("ยังไม่มีพิกัดคลังสินค้า สามารถสร้างทีละจุดหรือสร้างเป็นชุดได้จากฟอร์มด้านบน")
+
+with tab7:
+    st.subheader("AS/RS 3D Digital Twin & WCS Mission Control")
+
+    ph1, ph2, ph3, ph4 = st.columns(4)
+    crane_vx = ph1.number_input(
+        "Horizontal Speed (vx m/s)",
+        min_value=0.5,
+        max_value=10.0,
+        value=float(DEFAULT_CRANE_VX),
+        step=0.5,
+        key="wcs_vx",
+    )
+    crane_vy = ph2.number_input(
+        "Vertical Speed (vy m/s)",
+        min_value=0.2,
+        max_value=5.0,
+        value=float(DEFAULT_CRANE_VY),
+        step=0.2,
+        key="wcs_vy",
+    )
+    fork_time = ph3.number_input(
+        "Fork Time (s)",
+        min_value=1.0,
+        max_value=30.0,
+        value=float(DEFAULT_FORK_CYCLE_SEC),
+        step=1.0,
+        key="wcs_fork_sec",
+    )
+    playback_speed = ph4.selectbox(
+        "Animation Speed",
+        options=[1.0, 2.0, 5.0],
+        index=1,
+        format_func=lambda s: f"{int(s)}x",
+        key="wcs_playback_speed",
+    )
+
+    with Session(db_engine) as session:
+        snapshot_3d = get_3d_warehouse_snapshot(session)
+        all_missions = list_missions(session)
+        open_wcs_tasks = list(
+            session.exec(
+                select(WarehouseTask)
+                .where(
+                    WarehouseTask.status == TaskStatus.OPEN,
+                    WarehouseTask.task_type.in_([TaskType.PUTAWAY, TaskType.PICK]),  # type: ignore[attr-defined]
+                )
+                .order_by(WarehouseTask.id.asc())
+            ).all()
+        )
+
+    render_asrs_3d_scene(
+        snapshot_3d,
+        vx=float(crane_vx),
+        vy=float(crane_vy),
+        fork_sec=float(fork_time),
+        playback_speed=float(playback_speed),
+        height=640,
+    )
+
+    st.divider()
+    wcs_col1, wcs_col2 = st.columns([1, 2])
+
+    with wcs_col1:
+        st.markdown("#### 1. ส่งงาน WMS เข้าคิว AS/RS (Enqueue WCS)")
+        active_task_ids = {
+            m.wms_task_id
+            for m in all_missions
+            if m.status in (WcsMissionStatus.QUEUED, WcsMissionStatus.IN_TRANSIT)
+        }
+        eligible_tasks = [t for t in open_wcs_tasks if t.id not in active_task_ids]
+        if eligible_tasks:
+            task_label_map = {
+                f"#{t.id} [{t.task_type.value}] {t.task_no} | "
+                f"{item_id_to_item[t.item_id].sku if t.item_id in item_id_to_item else t.item_id} x{t.qty_expected}": t
+                for t in eligible_tasks
+                if t.id is not None
+            }
+            sel_wcs_task_label = st.selectbox(
+                "เลือกงาน Putaway / Pick ที่เปิดค้างอยู่",
+                options=list(task_label_map.keys()),
+                key="wcs_open_task_select",
+            )
+            sel_wcs_task = task_label_map[sel_wcs_task_label]
+            eq1, eq2 = st.columns(2)
+            with eq1:
+                if st.button("ส่งเข้าคิว AS/RS (Enqueue WCS)", type="primary", use_container_width=True):
+                    assert sel_wcs_task.id is not None
+                    try:
+                        with Session(db_engine) as session:
+                            created_msn = enqueue_mission_from_task(
+                                session,
+                                wms_task_id=sel_wcs_task.id,
+                                vx=float(crane_vx),
+                                vy=float(crane_vy),
+                                fork_cycle_sec=float(fork_time),
+                            )
+                        st.success(
+                            f"สร้าง Mission {created_msn.mission_no} "
+                            f"({created_msn.from_location_code} -> {created_msn.to_location_code})"
+                        )
+                        st.rerun()
+                    except (WMSDomainError, IntegrityError) as exc:
+                        st.error(str(exc))
+            with eq2:
+                if st.button("ส่งงานค้างทั้งหมดเข้าคิว", use_container_width=True):
+                    enqueued_count = 0
+                    errors: list[str] = []
+                    for t in eligible_tasks:
+                        if t.id is None:
+                            continue
+                        try:
+                            with Session(db_engine) as session:
+                                enqueue_mission_from_task(
+                                    session,
+                                    wms_task_id=t.id,
+                                    vx=float(crane_vx),
+                                    vy=float(crane_vy),
+                                    fork_cycle_sec=float(fork_time),
+                                )
+                            enqueued_count += 1
+                        except (WMSDomainError, IntegrityError) as exc:
+                            errors.append(f"#{t.id}: {exc}")
+                    if enqueued_count > 0:
+                        st.success(f"ส่งเข้าคิว AS/RS สำเร็จ {enqueued_count} รายการ")
+                    if errors:
+                        st.warning("; ".join(errors))
+                    if enqueued_count > 0:
+                        st.rerun()
+        else:
+            st.info("ไม่มีงาน Putaway หรือ Pick ค้างที่รอส่งเข้าคิว AS/RS")
+
+    with wcs_col2:
+        st.markdown("#### 2. แผงควบคุมคิวเครน (WCS Mission Console)")
+        if all_missions:
+            mission_rows = [
+                {
+                    "id": m.id,
+                    "mission_no": m.mission_no,
+                    "type": m.mission_type.value,
+                    "crane_id": m.crane_id,
+                    "sku": item_id_to_item[m.item_id].sku if m.item_id in item_id_to_item else str(m.item_id),
+                    "qty": m.qty,
+                    "route": f"{m.from_location_code} -> {m.to_location_code}",
+                    "cycle_sec": m.estimated_cycle_sec,
+                    "status": m.status.value,
+                    "error_code": m.error_code or "",
+                }
+                for m in all_missions
+                if m.id is not None
+            ]
+            st.dataframe(pd.DataFrame(mission_rows), use_container_width=True, hide_index=True)
+
+            mission_map = {
+                f"#{r['id']} {r['mission_no']} [{r['type']}] {r['crane_id']} | {r['route']} ({r['status']})": r
+                for r in mission_rows
+            }
+            sel_msn_label = st.selectbox(
+                "เลือก Mission เพื่อควบคุมเครน",
+                options=list(mission_map.keys()),
+                key="wcs_mission_select",
+            )
+            sel_msn = mission_map[sel_msn_label]
+            sel_msn_id = int(sel_msn["id"])
+
+            act1, act2 = st.columns(2)
+            with act1:
+                if st.button("1. สั่งเครนเริ่มวิ่ง (Start / Animate 3D)", type="primary", use_container_width=True):
+                    try:
+                        with Session(db_engine) as session:
+                            started = start_mission(session, sel_msn_id)
+                        st.success(f"เครน {started.crane_id} เริ่มวิ่ง Mission {started.mission_no} แล้ว!")
+                        st.rerun()
+                    except (WMSDomainError, IntegrityError) as exc:
+                        st.error(str(exc))
+            with act2:
+                if st.button("2. ยืนยันเครนวาง/หยิบเสร็จ (Complete & Commit Ledger)", use_container_width=True):
+                    try:
+                        with Session(db_engine) as session:
+                            done = complete_mission(session, sel_msn_id, operator_id=operator_id or "WCS-AUTO")
+                        st.success(
+                            f"Mission {done.mission_no} เสร็จสมบูรณ์! อัปเดต WMS Ledger และฉาก 3D แล้ว"
+                        )
+                        st.rerun()
+                    except (WMSDomainError, IntegrityError) as exc:
+                        st.error(str(exc))
+
+            flt1, flt2, flt3 = st.columns([2, 1, 1])
+            fault_code = flt1.text_input("Fault Error Code", value="ERR_SENSOR_BLOCKED", key="wcs_fault_code")
+            with flt2:
+                if st.button("จำลองเครนขัดข้อง (Simulate Fault)", use_container_width=True):
+                    try:
+                        with Session(db_engine) as session:
+                            faulted = report_mission_fault(
+                                session,
+                                sel_msn_id,
+                                error_code=fault_code,
+                                error_message="Simulated fault from WCS Console",
+                            )
+                        st.warning(
+                            f"Mission {faulted.mission_no} เข้าสู่สถานะ FAULT ({faulted.error_code}) — สต็อกไม่ถูกแก้ไข"
+                        )
+                        st.rerun()
+                    except (WMSDomainError, IntegrityError) as exc:
+                        st.error(str(exc))
+            with flt3:
+                if st.button("รีเซ็ตเข้าคิวใหม่ (Retry)", use_container_width=True):
+                    try:
+                        with Session(db_engine) as session:
+                            retried = retry_faulted_mission(session, sel_msn_id)
+                        st.success(f"นำ Mission {retried.mission_no} กลับเข้าคิว QUEUED แล้ว")
+                        st.rerun()
+                    except (WMSDomainError, IntegrityError) as exc:
+                        st.error(str(exc))
+        else:
+            st.info("ยังไม่มี WCS Mission ในระบบ กดส่งงาน Putaway หรือ Pick จากด้านซ้ายเพื่อเริ่มต้น")
+
 

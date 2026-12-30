@@ -56,6 +56,7 @@ def test_tables_created_and_seed_is_idempotent(db_engine, session: Session) -> N
         "outbound_order_lines",
         "warehouse_tasks",
         "cycle_count_tasks",
+        "wcs_missions",
     }
     assert expected_tables.issubset(set(inspector.get_table_names()))
 

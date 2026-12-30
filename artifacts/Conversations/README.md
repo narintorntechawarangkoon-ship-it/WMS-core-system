@@ -1,5 +1,7 @@
 # Conversations Vault
 
+- 2026-12-30 — [👑 @lead]: [Phase 7: WCS Mission Engine & Three.js 3D AS/RS Digital Twin](./2026-12-30/20261230_conversations.md) — เพิ่มตาราง WcsMission และ engine/wcs_service.py (3D Coordinate Mapper, Chebyshev Kinematics, STORE/RETRIEVE Lifecycle, Fault/Retry, 3D Snapshot), เปิด 8 REST API ใต้ /api/wcs/*, สร้าง Three.js 3D AS/RS Digital Twin (ui/components/asrs_3d.py) พร้อมแท็บควบคุม WCS และปุ่มทางลัดใน ui/app.py, ทดสอบ pytest -v ผ่าน 50/50 (100%) และออก release v1.2.0
+
 - 2026-12-30 — [👑 @lead]: [Master Data Management (Custom SKU & Location UI)](./2026-12-30/20261230_conversations.md) — สร้าง engine/master_data_service.py (create_item, create_location, idempotent generate_storage_bins), เพิ่ม GET/POST /api/items และ /api/locations ใน api/main.py, เพิ่มแท็บ Master Data ใน ui/app.py พร้อมอัปเดต dropdown อัตโนมัติ, ทดสอบ pytest -v ผ่าน 43/43 (100%) และ push ขึ้น origin/main
 
 - 2026-12-30 — [👑 @lead]: [Add Safe Reset Database Button in Sidebar](./2026-12-30/20261230_conversations.md) — เพิ่ม reset_database(reseed=True) ใน engine/database.py (re-export ใน engine/seed.py), เพิ่มส่วน Danger Zone: Reset System ใน Sidebar ของ ui/app.py พร้อม checkbox ยืนยัน + reseed + ล้าง session state, เพิ่ม tests/test_reset_database.py, ทดสอบ pytest -v ผ่าน 39/39 (100%) และ push ขึ้น origin/main

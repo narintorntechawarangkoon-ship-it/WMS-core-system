@@ -62,6 +62,20 @@ class CycleCountStatus(str, Enum):
     CANCELLED = "CANCELLED"
 
 
+class WcsMissionType(str, Enum):
+    STORE = "STORE"
+    RETRIEVE = "RETRIEVE"
+
+
+class WcsMissionStatus(str, Enum):
+    QUEUED = "QUEUED"
+    IN_TRANSIT = "IN_TRANSIT"
+    COMPLETED = "COMPLETED"
+    FAULT = "FAULT"
+    CANCELLED = "CANCELLED"
+
+
+
 class Item(SQLModel, table=True):
     __tablename__ = "items"
     __table_args__ = (
@@ -291,4 +305,40 @@ class CycleCountTask(SQLModel, table=True):
 
     location: Optional[Location] = Relationship()
     item: Optional[Item] = Relationship()
+
+
+class WcsMission(SQLModel, table=True):
+    __tablename__ = "wcs_missions"
+    __table_args__ = (
+        CheckConstraint("qty > 0", name="ck_wcs_mission_qty_positive"),
+        CheckConstraint("estimated_cycle_sec >= 0", name="ck_wcs_mission_cycle_non_negative"),
+    )
+
+    id: Optional[int] = Field(default=None, primary_key=True)
+    mission_no: str = Field(index=True, unique=True, max_length=64)
+    wms_task_id: int = Field(foreign_key="warehouse_tasks.id", index=True)
+    mission_type: WcsMissionType = Field(index=True)
+    crane_id: str = Field(index=True, max_length=64)
+    item_id: int = Field(foreign_key="items.id", index=True)
+    lot_no: str = Field(default="DEFAULT", max_length=64)
+    qty: int = Field(gt=0)
+    from_location_code: str = Field(max_length=64)
+    to_location_code: str = Field(max_length=64)
+    from_x: float = Field(default=0.0)
+    from_y: float = Field(default=0.0)
+    from_z: float = Field(default=0.0)
+    to_x: float = Field(default=0.0)
+    to_y: float = Field(default=0.0)
+    to_z: float = Field(default=0.0)
+    estimated_cycle_sec: float = Field(default=0.0, ge=0.0)
+    status: WcsMissionStatus = Field(default=WcsMissionStatus.QUEUED, index=True)
+    error_code: Optional[str] = Field(default=None, max_length=64)
+    error_message: Optional[str] = Field(default=None, max_length=500)
+    created_at: datetime = Field(default_factory=utc_now, index=True)
+    started_at: Optional[datetime] = Field(default=None)
+    completed_at: Optional[datetime] = Field(default=None)
+
+    wms_task: Optional[WarehouseTask] = Relationship()
+    item: Optional[Item] = Relationship()
+
 
